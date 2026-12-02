@@ -285,7 +285,8 @@ function resolveMetadataAndStatus(nativeData, massData, source, isPausedByShadow
     let finalAlbum = nativeData.album;
     let finalArt = nativeData.art; 
     let rawArtUrl = ""; 
-	let rawProvider = "";	
+	let rawProvider = "";
+    let rawProxyId = null;	
     // 1. Establish baseline status directly from the hardware
     let finalStatus = isPausedByShadow ? 'PAUSE_STATE' : (nativeData.rawStatus === 'BUFFERING_STATE' ? 'PLAY_STATE' : nativeData.rawStatus);  
     let wipeMetadata = false;
@@ -337,12 +338,18 @@ function resolveMetadataAndStatus(nativeData, massData, source, isPausedByShadow
 			const bestImg = imgs.find(i => i.type === 'thumb') || imgs.find(i => i.type === 'landscape') || imgs[0];            
             rawArtUrl = bestImg.path;
             rawProvider = bestImg.provider;
+            rawProxyId = bestImg.proxy_id;
         } else if (massData.item.image) {
             rawArtUrl = massData.item.image.path || massData.item.image;
-            if (typeof massData.item.image === 'object') rawProvider = massData.item.image.provider;
+            if (typeof massData.item.image === 'object') {
+                rawProvider = massData.item.image.provider;
+                rawProxyId = massData.item.image.proxy_id;
+            }
         }
 
-        if (rawArtUrl) finalArt = utils.buildImageUrl(rawArtUrl, rawProvider, massData.item.uri);
+        // proxy_id is required for non-remotely-accessible images (local NAS files):
+        // MASS no longer serves the legacy imageproxy?path=&provider= form (404 on 2.10.15).
+        if (rawArtUrl) finalArt = utils.buildImageUrl(rawArtUrl, rawProvider, massData.item.uri, rawProxyId);
     }
 
     const isJunkArt = !finalArt || finalArt.includes('default-image') || finalArt.includes('placeholder') || finalArt.includes('Unknown');
@@ -484,13 +491,22 @@ async function initDevice(device) {
     let reconnectDelay = 5000;
     let failedAttempts = 0;
     let activeWs = null; // Stores the socket so the watchdog can kill it
+    let probeMisses = 0; // Consecutive failed /info probes (reset on any success)
 
     // 🌟 THE PERMANENT HTTP WATCHDOG (Online & Offline) 🌟
     // A lightweight pulse running in both directions, exactly as you designed.
+    // Offline requires WATCHDOG_MISS_LIMIT consecutive misses (~10-12s): ST10/ST20 port
+    // 8090 routinely stalls >2.5s (Wi-Fi power-save, cloud phone-home) and a single miss
+    // used to flap the speaker offline/online and kill its WebSocket for nothing (#207).
+    // Recovery stays instant (first success). Nothing else keys off this flag's timing —
+    // boot discovery, late-join enforcement (WS open), NVRAM/Janitor reboot waits and
+    // processSettledState all run their own /info probes.
+    const WATCHDOG_MISS_LIMIT = 3;
     setInterval(async () => {
         try {
             await axios.get(`http://${device.ip}:8090/info`, { timeout: 2500 });
-            
+            probeMisses = 0;
+
             // SPEAKER IS ALIVE!
             if (FINAL_STATE[device.ip] && FINAL_STATE[device.ip].online === false) {
                 console.log(`[DeviceState] ☀️ Watchdog detected ${device.ip} is back online!`);
@@ -502,9 +518,21 @@ async function initDevice(device) {
                 await processSettledState(device.ip);
             }
         } catch (e) {
+            probeMisses++;
+            // Tolerated miss — speaker slow, not (yet) gone. Logged so watchdog exports can
+            // tell isolated stalls apart from a real drop.
+            if (probeMisses < WATCHDOG_MISS_LIMIT) {
+                if (FINAL_STATE[device.ip] && FINAL_STATE[device.ip].online === true) {
+                    if (global.DEBUG_MODE) console.log(`[DeviceState] ⏱️ Watchdog probe miss ${probeMisses}/${WATCHDOG_MISS_LIMIT} for ${device.ip} (${e.code || e.message}).`);
+                    if (global.WATCHDOG_SPEAKERS?.includes(device.ip)) {
+                        utils.appendWatchdogLog(device.ip, { ts: new Date().toISOString(), type: 'speaker_probe_miss', miss: probeMisses, of: WATCHDOG_MISS_LIMIT, error: e.code || e.message });
+                    }
+                }
+                return;
+            }
             // SPEAKER IS DEAD!
             if (FINAL_STATE[device.ip] && FINAL_STATE[device.ip].online === true) {
-                console.log(`[DeviceState] 🌩️ Watchdog detected ${device.ip} dropped offline.`);
+                console.log(`[DeviceState] 🌩️ Watchdog detected ${device.ip} dropped offline (${WATCHDOG_MISS_LIMIT} missed probes in a row).`);
                 FINAL_STATE[device.ip].online = false;
                 if (global.WATCHDOG_SPEAKERS?.includes(device.ip)) {
                     utils.appendWatchdogLog(device.ip, { ts: new Date().toISOString(), type: 'speaker_offline' });

@@ -86,7 +86,7 @@
 
   function maxVolLimitOptions(selected) {
       let html = '';
-      for (const v of [50, 55, 60, 65, 70, 75, 80, 85, 90, 95]) {
+      for (const v of [40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95]) { // 40/45 added for discussion #187
           html += `<option value="${v}"${String(v) === String(selected) ? ' selected' : ''}>${v}</option>`;
       }
       html += `<option value=""${selected == null ? ' selected' : ''}>No Limit</option>`;
@@ -161,13 +161,15 @@
             </div>
             <div class="slider-container" style="position:relative; width:100%;">
                 <span id="bubble-bass-${d.ip}" class="vol-bubble"></span>
-                <input type="range" id="br-${d.ip}" min="-9" max="0" value="${d.bass}" 
+                <input type="range" class="slider-guarded" id="br-${d.ip}" min="-9" max="0" value="${d.bass}"
                        oninput="handleBassInput('${d.ip}', this.value, this)"
                        onchange="sB('${d.ip}',this.value)"
                        onmousedown="showBubble('bass-${d.ip}')"
-                       onmouseup="hideBubble('bass-${d.ip}')"
-                       ontouchstart="showBubble('bass-${d.ip}')"
-                       ontouchend="hideBubble('bass-${d.ip}')">
+                       onmouseup="hideBubble('bass-${d.ip}')">
+                <div class="slider-thumb-handle" id="bh-${d.ip}" style="left:${bassThumbLeft(d.bass)};"
+                     onpointerdown="startThumbDrag(event, this, 'br-${d.ip}', () => showBubble('bass-${d.ip}'))"
+                     onpointermove="moveThumbDrag(event, this, 'br-${d.ip}')"
+                     onpointerup="endThumbDrag(event, this, 'br-${d.ip}', () => hideBubble('bass-${d.ip}'))"></div>
             </div>
           </div>
 
@@ -238,9 +240,64 @@
       if (bubble) bubble.classList.remove('visible');
   }
 
+  // --- BASS SLIDER TOUCH GUARD (issue #210) ---
+  // Same protection as control.html's VOL/GRP/BAL sliders: on touchscreens the native
+  // input is removed from hit-testing (input.slider-guarded, style.css) so a finger
+  // grazing the track while scrolling can't jump bass. Only .slider-thumb-handle over
+  // the thumb is draggable. The four helpers below are copied verbatim from control.html
+  // (plus a dragging flag so fetchDeviceState doesn't yank the handle mid-drag) —
+  // candidate for consolidation into global_ui.js in a separate refactor.
+  function bassThumbLeft(bass) { return `calc(10px + (100% - 20px) * ${(parseInt(bass, 10) + 9) / 9})`; }
+
+  function updateSliderFromPointer(e, el, handleEl) {
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      let percent = (e.clientX - rect.left) / rect.width;
+      percent = Math.max(0, Math.min(1, percent));
+      const min = parseInt(el.min, 10);
+      const max = parseInt(el.max, 10);
+      const value = Math.round(min + percent * (max - min));
+      if (handleEl)
+          handleEl.style.left = `calc(10px + (100% - 20px) * ${percent})`;
+      if (String(value) === el.value) return;
+      el.value = value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function startThumbDrag(e, handleEl, inputId, onDragStart) {
+      e.preventDefault();
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      handleEl.setPointerCapture(e.pointerId);
+      handleEl.dataset.dragging = '1';
+      onDragStart();
+      updateSliderFromPointer(e, el, handleEl);
+  }
+
+  function moveThumbDrag(e, handleEl, inputId) {
+      if (!handleEl.hasPointerCapture(e.pointerId)) return;
+      updateSliderFromPointer(e, document.getElementById(inputId), handleEl);
+  }
+
+  function endThumbDrag(e, handleEl, inputId, onDragEnd) {
+      if (!handleEl.hasPointerCapture(e.pointerId)) return;
+      handleEl.releasePointerCapture(e.pointerId);
+      delete handleEl.dataset.dragging;
+      const el = document.getElementById(inputId);
+      if (el) {
+          // Snap the handle to the committed integer step (drag leaves it at the raw finger position)
+          handleEl.style.left = bassThumbLeft(el.value);
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      onDragEnd();
+  }
+
   function handleBassInput(ip, value, el) {
       const label = document.getElementById(`bv-${ip}`);
       if (label) label.innerText = `(${value})`;
+      // Keep the touch handle on the thumb after a desktop mouse drag (touch drags move it themselves)
+      const bh = document.getElementById(`bh-${ip}`);
+      if (bh && !bh.dataset.dragging) bh.style.left = bassThumbLeft(value);
       const bubble = document.getElementById(`bubble-bass-${ip}`);
       if (bubble && el) {
           bubble.innerText = value;
@@ -283,8 +340,13 @@
           }
 
           const br = document.getElementById(`br-${ip}`);
-          if(br && document.activeElement !== br) br.value = s.bass;
-          
+          const bh = document.getElementById(`bh-${ip}`);
+          const bassDragging = bh && bh.dataset.dragging;
+          if(br && document.activeElement !== br && !bassDragging) {
+              br.value = s.bass;
+              if (bh) bh.style.left = bassThumbLeft(s.bass);
+          }
+
           const bv = document.getElementById(`bv-${ip}`);
           if(bv && document.activeElement !== br) bv.innerText = `(${s.bass})`;
 

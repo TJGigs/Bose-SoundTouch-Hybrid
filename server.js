@@ -1,10 +1,10 @@
 // ============================================================================
 // PHASE 1: IMPORTS & CONSTANTS
 // ============================================================================
-const CURRENT_VERSION = "v4.6";
+const CURRENT_VERSION = "v4.7";
 const ENV_SCHEMA_VERSION = "v4.2";
 const SETTINGS_SCHEMA_VERSION = "v4.4";
-const minReq = [2, 10, 7]; //MASS VERSION
+const minReq = [2, 10, 15]; //MASS VERSION
 let UPDATE_CACHED_DATA = { updateAvailable: false, current: CURRENT_VERSION };
 const express = require('express');
 const fs = require('fs');
@@ -537,20 +537,15 @@ if (!isReady) {
                         const currentMargeUrl = info.margeURL || info.margeServerUrl || "";
 
                         const { getResolvedAppIp } = require('./routes/utils');
-                        if (!currentMargeUrl.includes(`${getResolvedAppIp()}:${process.env.APP_PORT}`)) {
+                        const expectedHost = `${getResolvedAppIp()}:${process.env.APP_PORT}`;
+                        if (!currentMargeUrl.includes(expectedHost)) {
                             console.log(`\n============================================================================`);
-                            console.log(`🚨 LEGACY V1/V2 CONFIGURATION DETECTED ON ${ip}!`);
-                            console.log(`   The speaker is refusing the V3 update because an old USB hack file`);
-                            console.log(`   is overriding the internal memory.`);
+                            console.log(`⚠️ CLOUD CONFIGURATION DID NOT TAKE ON ${ip}`);
+                            console.log(`   Expected cloud URL containing: ${expectedHost}`);
+                            console.log(`   Speaker reports:               "${currentMargeUrl}"`);
                             console.log(``);
-                            console.log(`   TO FIX THIS AUTOMATICALLY:`);
-                            console.log(`   1. Plug your "remote_services" USB setup cable into the speaker.`);
-                            console.log(`   2. Reboot the speaker (unplug power, wait 10s, plug back in).`);
-                            console.log(`   3. Wait 1 minute for it to connect to Wi-Fi.`);
-                            console.log(`   4. Click "Restart SoundTouch Hybrid" in the System Tools menu.`);
-                            console.log(``);
-                            console.log(`   The Telnet Janitor will detect the USB, safely wipe the file,`);
-                            console.log(`   reboot the speaker, and complete the V3 upgrade automatically!`);
+                            console.log(`   Try "Force Inject" for this speaker from the Tools page.`);
+                            console.log(`   If it still fails, open a GitHub issue and attach the full log.`);
                             console.log(`============================================================================\n`);
                         }
                     } catch (err) {}
@@ -611,16 +606,23 @@ if (!isReady) {
             
 
             const current = massHealth.version.split('.').map(Number);
-            const isOutdated = current.some((num, i) => num < minReq[i]);
+            // Proper major→minor→patch compare. The old per-part `some(num < minReq[i])`
+            // flagged newer versions as outdated (2.11.0 vs 2.10.15: 0 < 15).
+            const cmp = (a, b) => { for (let i = 0; i < 3; i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; };
+            const isOutdated = cmp(current, minReq) < 0;
             if (isOutdated) {console.log(`[Boot] ⚠️  NOTICE: Music Assistant ${minReq.join('.')} or later is required.\n`);}
 
           // STEP 6: Smart Polling & Configuration Injection
             const { enforcePlayerConfigs, enforcePlayerConfigsForSpeaker } = require('./routes/mass_utils');
-            await enforcePlayerConfigs(ALIVE_SPEAKERS);
 
             // Register the late-join callback so device_state.js can trigger config
             // enforcement for any speaker that was offline at boot and connects later.
+            // Registered BEFORE the boot audit (not after): a missed-at-boot speaker that
+            // connects while the audit is still running would otherwise have its
+            // MISSED_AT_BOOT entry consumed with no callback set, and never be audited.
+            // No overlap: late-join speakers aren't in ALIVE_SPEAKERS.
             deviceState.setLateJoinCallback(enforcePlayerConfigsForSpeaker);
+            await enforcePlayerConfigs(ALIVE_SPEAKERS);
             console.log(`----------------------------------------------------------------------------`);
             console.log(`[Boot] Prefetching recently played items to warm MASS cache...`);
 

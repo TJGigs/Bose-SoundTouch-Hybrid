@@ -1,4 +1,4 @@
-# <img src="public/images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.6
+# <img src="public/images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.7
 
 **A free, open-source private SoundTouch cloud streaming service and application replacing the deactivated Bose Cloud Service to maintain 100% of the smart speaker functionality of your SoundTouch Speakers and Wireless Link. Physical Presets Included!**
 
@@ -8,12 +8,26 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 
 ---
 
-## ⚠️ Upgrading to v4.6
+## ⚠️ Upgrading to v4.7
 
 * **Application settings are being reinitialized.** Startup detects the old settings schema and backs up your existing `settings.json` to `settings.json.bak`. Re-configure Scheduled Play/Off, Power Off Timers, and other preferences on first boot.
 * **New `.env` schema in v4.2.** Startup copies a fresh `.env` template if neeeded into your directory and backs up your old file. Re-enter your values into the new `.env`.  Don't reuse your old `.env` file 
 * **New [`bose-soundtouch-hybrid.yml`](https://github.com/TJGigs/Bose-SoundTouch-Hybrid/blob/main/bose-soundtouch-hybrid.yml) required.** Download the current version.  Don't reuse an old copy.
 * Full upgrade steps: see [Installations](#installations) below.
+
+---
+
+## 🛠️ V4.7 Bug Fixes & Enhancements
+
+* ✅ Janitor no longer reboots speakers that have Telnet/SSH permanently enabled (#207)
+* ✅ Speaker offline detection tolerates brief slow responses — no more offline/online flapping (#207)
+* ✅ MASS restart works with Docker 29+, with clearer restart log messages (#215)
+* ✅ Optional Docker socket proxy support (DOCKER_HOST) for MASS restart (#209)
+* ✅ Bass slider protected from accidental touch on mobile, same as volume (#210)
+* ✅ Max volume limit can now be set as low as 40 (#187)
+* ✅ Fixed local NAS album art on Now Playing with MA 2.10.15
+* ✅ Boot MASS player-config audit now retries speakers MA hasn't finished loading
+* ✅ Normal speaker cloud check-ins no longer logged as "incomplete handshake" (#214)
 
 ---
 
@@ -202,7 +216,7 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 
 ***You must verify your SoundTouch speakers and streaming providers are fully working inside of Music Assistant before installing SoundTouch Hybrid.***
 
-Install Music Assistant (MASS): ***version 2.10.7 or later is required***
+Install Music Assistant (MASS): ***version 2.10.15 or later is required***
 
 1. **For installation instructions and troubleshooting, use Music Assistant Help** — setup, providers, speaker testing, playback issues, etc.
    * See [MASS GitHub](https://github.com/music-assistant/server) and [MASS Website](https://www.music-assistant.io/installation)

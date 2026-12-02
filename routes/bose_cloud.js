@@ -109,6 +109,10 @@ async function evaluateHandshake(ip) {
     if (!state) return;
 
     const isSuccess = state.presets && state.sourceProviders && state.bmx;
+    // Standby/background account refresh: no power-on, BMX + account/presets delivered,
+    // source providers never requested. Normal firmware phone-home — not a failure, so it
+    // must not be reported as INCOMPLETE (misled users into blaming the emulator, #214).
+    const isAccountRefresh = !state.powerOn && state.bmx && state.presets && !state.sourceProviders;
     const stepLine = `PowerOn: ${state.powerOn ? '✅' : '❌'}  BMX: ${state.bmx ? '✅' : '❌'}  SourceProviders: ${state.sourceProviders ? '✅' : '❌'}  Account/Presets: ${state.presets ? '✅' : '❌'}`;
 
     // Build timing_ms: ms from tracker init to each step (null = never fired).
@@ -121,7 +125,8 @@ async function evaluateHandshake(ip) {
         utils.appendWatchdogLog(ip, {
             type:                  'handshake_result',
             success:               isSuccess,
-            steps:                 { powerOn: state.powerOn, bmx: state.bmx, sourceProviders: state.sourceProviders, presets: state.presets },
+            ...(isAccountRefresh ? { note: 'account_refresh — normal standby check-in, presets delivered, no action needed' } : {}),
+            steps:                { powerOn: state.powerOn, bmx: state.bmx, sourceProviders: state.sourceProviders, presets: state.presets },
             invalidSourceBeforeBmx: state.invalidSourceBeforeBmx,
             timing_ms
         });
@@ -129,6 +134,8 @@ async function evaluateHandshake(ip) {
 
     if (isSuccess) {
         console.log(`[Bose Cloud] ✅ Cloud Handshake Complete for ${ip} — ${stepLine}`);
+    } else if (isAccountRefresh) {
+        console.log(`[Bose Cloud] ℹ️ Account refresh for ${ip} — normal standby check-in, presets delivered, no action needed. (${stepLine})`);
     } else {
         const diagnosis = buildHandshakeDiagnosis(state);
         console.log(

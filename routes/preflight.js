@@ -130,9 +130,19 @@ function injectPort17000Commands(ip, commands) {
     });
 }
 
-// THE NATIVE TELNET JANITOR (Upgraded with Error Trapping & Test Mode)
+// THE LEGACY CONFIG JANITOR (one-time V1/V2 cleanup)
+// V1/V2 installs wrote OverrideSdkPrivateCfg.xml via the old USB method; while it exists
+// it overrides the NVRAM cloud URLs Route B injects. Removing it needs a root shell, so
+// the Janitor only acts when Telnet (port 23) happens to be open — normal v4 speakers
+// have it closed and the probe just times out in 2s.
+// The file's existence is checked on the speaker BEFORE deleting, and the speaker is
+// rebooted only if it was actually there — so this runs once per speaker, ever.
+// (The old 'rm -f' + "No such file" check could never see a missing file, so any
+// speaker with Telnet permanently open was rebooted on every restart — issue #207.)
+const LEGACY_CFG = '/var/lib/Bose/PersistenceDataRoot/OverrideSdkPrivateCfg.xml';
+
 function telnetJanitor(ip) {
-    return new Promise(async (resolve) => {
+    return new Promise((resolve) => {
         const client = new net.Socket();
         client.setTimeout(2000); // Give up fast if port 23 is closed
         let shellOutput = "";
@@ -140,69 +150,47 @@ function telnetJanitor(ip) {
         client.on('error', () => resolve(false));
         client.on('timeout', () => { client.destroy(); resolve(false); });
 
-        // Capture shell data to trap errors
         client.on('data', (data) => {
             shellOutput += data.toString();
         });
 
         client.connect(23, ip, () => {
-            console.log(`   ├─ 🚨 [Janitor] PORT 23 (TELNET) IS OPEN! USB Drive detected.`);
-            console.log(`   ├─ [Janitor] Logging in as root...`);
+            client.setTimeout(0); // Connected — the shell timers below take over
+            console.log(`   ├─ [Janitor] Telnet open — checking for legacy V1/V2 config file...`);
 
             setTimeout(() => {
                 client.write('root\r\n');
 
                 setTimeout(() => {
-                    console.log(`   ├─ [Janitor] 🧹 Deleting legacy V1/V2 OverrideSdkPrivateCfg.xml...`);
-                    // Use -v for verbose output to catch success
-                    client.write('rm -fv /var/lib/Bose/PersistenceDataRoot/OverrideSdkPrivateCfg.xml\r\nsync\r\n');
+                    // Markers are split with '' so the shell's echo of this command line can't
+                    // match — only the command's real output prints the joined word.
+                    client.write(`if [ -f ${LEGACY_CFG} ]; then rm -f ${LEGACY_CFG} && sync && echo JAN''ITOR_DELETED; else echo JAN''ITOR_ABSENT; fi\r\n`);
 
                     setTimeout(() => {
-                        // Error trapping based on shell response					
-                        if (shellOutput.includes('No such file')) {
-                            console.log(`   ├─ ⚠️ [Janitor] Notice: File was already gone. Skipping reboot.`);
+                        if (shellOutput.includes('JANITOR_ABSENT')) {
+                            console.log(`   ├─ [Janitor] ✅ No legacy config present. Nothing to clean.`);
                             client.destroy();
                             resolve(false);
-                        } else if (shellOutput.toLowerCase().includes('error')) {
-                            console.log(`   ├─ ❌ [Janitor] Error wiping file! Check shell output.`);
-                            client.destroy();
-                            resolve(false);
-                        } else {
-                            console.log(`   ├─ [Janitor] ✅ File successfully deleted from memory.`);
-                            console.log(`   ├─ [Janitor] Rebooting to clear memory...`);
+                        } else if (shellOutput.includes('JANITOR_DELETED')) {
+                            console.log(`   ├─ [Janitor] 🧹 Legacy OverrideSdkPrivateCfg.xml found and deleted.`);
+                            console.log(`   ├─ [Janitor] Rebooting so the NVRAM config takes effect...`);
                             client.write('reboot\r\n');
 
                             setTimeout(() => {
                                 client.destroy();
-                                resolve(true); 
+                                resolve(true);
                             }, 500);
-                        }							
-						
-                    }, 2000); 
-                }, 1000); 
-            }, 500); 
+                        } else {
+                            // No marker: login failed, shell didn't answer, or rm/sync failed. Never reboot blind.
+                            console.log(`   ├─ ⚠️ [Janitor] No confirmation from speaker shell. Skipping reboot.`);
+                            client.destroy();
+                            resolve(false);
+                        }
+                    }, 2000);
+                }, 1000);
+            }, 500);
         });
     });
-}
-
-
-
-// LEGACY USB WARNING BANNER
-function showLegacyUSBWarning(ip) {
-    console.log(`\n=======================================================================`);
-    console.log(`🚨 LEGACY V1/V2 CONFIGURATION DETECTED ON ${ip}!`);
-    console.log(`   The speaker is refusing the V3 update because an old USB HiJack file`);
-    console.log(`   is overriding the internal memory.`);
-    console.log(` `);
-    console.log(`   TO FIX THIS AUTOMATICALLY:`);
-    console.log(`   1. Plug your "remote_services" USB setup cable into the speaker.`);
-    console.log(`   2. Reboot the speaker (unplug power, wait 10s, plug back in).`);
-    console.log(`   3. Wait 1 minute for it to connect to Wi-Fi.`);
-    console.log(`   4. Click "Restart SoundTouch Hybrid" in the System Tools menu.`);
-    console.log(` `);
-    console.log(`   The Telnet Janitor will detect the USB, safely wipe the file,`);
-    console.log(`   reboot the speaker, and complete the V3 upgrade automatically!`);
-    console.log(`=======================================================================\n`);
 }
 
 // PAUSE PREFLIGHT WHILE JANITOR REBOOTS SPEAKER
@@ -319,7 +307,7 @@ async function runSetup(forceInjectTarget = null, forceRebootTarget = null) {
         
         try {
             // ==========================================================
-            // PHASE 1: PRE-FLIGHT JANITOR (Clean old hijack files)
+            // PHASE 1: PRE-FLIGHT JANITOR (one-time V1/V2 legacy config cleanup)
             // ==========================================================
             const justCleaned = await telnetJanitor(speaker.ip);
             if (justCleaned) {
@@ -328,7 +316,7 @@ async function runSetup(forceInjectTarget = null, forceRebootTarget = null) {
                     console.log(`   └─ ⚠️ Timed out waiting for speaker to return. Moving to next speaker.`);
                     continue;
                 }
-                console.log(`   ├─ Speaker is clean. Proceeding with standard V3 Setup...`);
+                console.log(`   ├─ Legacy config removed. Proceeding with setup audit...`);
             }
 
             // ==========================================================

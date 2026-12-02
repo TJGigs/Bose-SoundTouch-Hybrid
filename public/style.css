@@ -379,10 +379,9 @@ button:disabled, .btn:disabled {
 }
 @media (pointer: coarse) {
     .slider-thumb-handle { pointer-events: auto; }
-    /* Removes the native input from touch hit-testing for these three sliders
-       (control.html's VOL/GRP/BAL — NOT the admin page's Bass slider, which
-       intentionally has no guard). .slider-thumb-handle above is the only touch
-       target once this applies. */
+    /* Removes the native input from touch hit-testing for the guarded sliders
+       (control.html's VOL/GRP/BAL and admin.html's Bass, issue #210).
+       .slider-thumb-handle above is the only touch target once this applies. */
     input.slider-guarded { pointer-events: none; }
 }
 

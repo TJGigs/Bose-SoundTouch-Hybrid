@@ -16,7 +16,7 @@
 #   4. Download/Pull the latest image from the registry.
 #   5. Re-create/Start the container using your existing settings.
 #
-# Docke specific UI's all have simple options/buttons for this:
+# Docker specific UI's all have simple options/buttons for this:
 # - QNAP Container Station: Click "Recreate" 
 # - Portainer: ??
 # - Synology: ??
@@ -32,7 +32,7 @@
 
 services:
   bose-hybrid:
-    image: ghcr.io/tjgigs/bose-soundtouch-hybrid:v4.6
+    image: ghcr.io/tjgigs/bose-soundtouch-hybrid:v4.7
     
     container_name: bose-soundtouch-hybrid
     network_mode: "host"
@@ -45,11 +45,23 @@ services:
       # Find your exact timezone format here: https://nodatime.org/TimeZones
       # Example: America/New_York, Europe/London, Australia/Sydney
       # ==========================================================
-      - TZ=America/Los_Angeles  # <-- Change this to your local timezone    
-    
+      - TZ=America/Los_Angeles  # <-- Change this to your local timezone
+
+      # ==========================================================
+      # OPTIONAL: DOCKER SOCKET PROXY 
+      # To restart MASS through socket proxy instead of raw Docker socket. 
+      # To use: uncomment the line below, comment out the docker.sock
+      # volume line, and uncomment the "socket-proxy" service at the bottom.
+      # Use 127.0.0.1 (NOT the proxy's container name) because this app runs
+      # with host networking and can't resolve other container names.
+      # ==========================================================
+      # - DOCKER_HOST=tcp://127.0.0.1:2375
+
     volumes:
+      # Lets app restart Music Assistant on boot and from Tools page.
+      # (Comment out only if using the OPTIONAL socket proxy above.)
       - /var/run/docker.sock:/var/run/docker.sock
-      
+
       # ==================================================
       # VOLUME CONFIGURATION: CHOOSE METHOD A OR METHOD B
       # ==================================================
@@ -71,5 +83,23 @@ services:
       ################################################################################
       
       # - /your/actual/absolute/path/here:/app/config
- 
+
     restart: unless-stopped
+
+  # ==========================================================
+  # OPTIONAL: DOCKER SOCKET PROXY (see DOCKER_HOST above)
+  # Only allows what's needed to restart Music Assistant, and listens on the
+  # NAS's own loopback address only (not reachable from your LAN).
+  # Uncomment this whole block to use it.
+  # ==========================================================
+  # socket-proxy:
+  #   image: tecnativa/docker-socket-proxy
+  #   container_name: docker-socket-proxy
+  #   environment:
+  #     - CONTAINERS=1
+  #     - POST=1
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock:ro
+  #   ports:
+  #     - "127.0.0.1:2375:2375"
+  #   restart: unless-stopped

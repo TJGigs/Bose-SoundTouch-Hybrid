@@ -1,4 +1,4 @@
-# <img src="../images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.5
+# <img src="../images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.7
 
 **A free, open-source private SoundTouch cloud streaming service and application replacing the deactivated Bose Cloud Service to maintain 100% of the smart speaker functionality of SoundTouch Speakers and Wireless Link. Physical Presets Included!**
 
@@ -240,7 +240,7 @@ Running as a native HA Supervisor add-on introduces one additional logic path th
 The restart logic tries three paths in order, the first that applies wins:
 
 1. **Native HA Supervisor** — when this app is itself running as an HA add-on, `SUPERVISOR_TOKEN` is auto-injected into its environment with no configuration required. Its mere presence is a hard signal of which scenario applies, so it's tried first.
-2. **Docker socket** — used when Music Assistant is a plain container co-hosted on the same Docker host as this app (the standalone deployment's default case).
+2. **Docker socket** — used when Music Assistant is a plain container co-hosted on the same Docker host as this app (the standalone deployment's default case). By default this talks to the mounted `/var/run/docker.sock`. Security-hardened setups that won't hand a container the raw socket can instead run a Docker socket proxy and set the standard `DOCKER_HOST` variable (`tcp://…` or `unix://…`) in the compose file; the shipped YML carries this as a commented-out option. Because this app runs with host networking it can't resolve other containers by name, so the proxy is published on the host's loopback and reached at `tcp://127.0.0.1:2375`. `DOCKER_HOST` is deliberately not offered in `.env`, since a blank `.env` line would override a value set in the compose file. The restart request uses Docker's unversioned API path, so it works across Docker Engine versions — Docker 29 rejects the older pinned API versions.
 3. **HA Supervisor, public API** — used when Music Assistant is a Home Assistant add-on running on a separate machine from this app; requires a long-lived HA access token (`HA_TOKEN`) configured in `.env`.
 
 The logic cascades through all three paths in order; if every path fails, the system assumes Music Assistant is already in a good state and boot continues normally.

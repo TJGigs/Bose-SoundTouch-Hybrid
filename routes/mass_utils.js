@@ -79,11 +79,70 @@ async function restartViaSupervisor() {
     return true;
 }
 
+// Resolves where the Docker Engine API lives (issue #209). Honors the standard
+// DOCKER_HOST variable so security-hardened setups can use a socket proxy
+// (e.g. tcp://socket-proxy:2375) instead of mounting /var/run/docker.sock.
+//   unset / empty      → /var/run/docker.sock (unchanged default)
+//   unix:///some/path  → that socket file
+//   tcp://host:port    → plain HTTP to host:port (port defaults to 2375)
+// TLS endpoints (DOCKER_TLS_VERIFY / tcp on 2376 with certs) are not supported —
+// socket proxies are plain HTTP on a private network.
+// Deliberately NOT in .env.template: dotenv override:true would let a blank template
+// line clobber a DOCKER_HOST set in the compose file. Set it in compose `environment:`.
+function resolveDockerTarget() {
+    const raw = (process.env.DOCKER_HOST || '').trim();
+    if (!raw) return { socketPath: '/var/run/docker.sock', label: '/var/run/docker.sock' };
+    if (raw.startsWith('unix://')) {
+        const socketPath = raw.slice('unix://'.length);
+        return { socketPath, label: raw };
+    }
+    if (raw.startsWith('tcp://') || raw.startsWith('http://')) {
+        const u = new URL(raw.replace(/^tcp:\/\//, 'http://'));
+        return { host: u.hostname, port: parseInt(u.port, 10) || 2375, label: raw };
+    }
+    throw new Error(`Unsupported DOCKER_HOST "${raw}" — use unix:// or tcp://`);
+}
+
+// POST /containers/{name}/restart against the Docker Engine API.
+// Unversioned path on purpose (issue #215): Docker Engine 29 raised its minimum API
+// version to 1.44 and answers HTTP 400 to the old hard-coded /v1.41 prefix. Without a
+// prefix the daemon uses its own current version, so this works on old and new engines.
+// Docker's error body is surfaced in the message — a bare status code hid the cause.
+function dockerRestartContainer(containerName) {
+    const target = resolveDockerTarget();
+    return new Promise((resolve, reject) => {
+        const opts = {
+            path: `/containers/${encodeURIComponent(containerName)}/restart`,
+            method: 'POST',
+            timeout: 60000, // restart waits for the container to stop (Docker default 10s grace)
+        };
+        if (target.socketPath) opts.socketPath = target.socketPath;
+        else { opts.host = target.host; opts.port = target.port; }
+
+        const req = http.request(opts, (res) => {
+            let body = '';
+            res.on('data', (chunk) => { body += chunk; });
+            res.on('end', () => {
+                if (res.statusCode === 204 || res.statusCode === 200) return resolve(true);
+                let detail = body.trim();
+                try { detail = JSON.parse(body).message || detail; } catch (e) {}
+                let hint = '';
+                if (res.statusCode === 404) hint = ' — check MASS_CONTAINER_NAME matches `docker ps` exactly';
+                if (res.statusCode === 403) hint = ' — socket proxy is blocking it; allow CONTAINERS + POST (and restarts) on the proxy';
+                reject(new Error(`Docker API Status: ${res.statusCode}${detail ? ` (${detail})` : ''}${hint}`));
+            });
+        });
+        req.on('timeout', () => req.destroy(new Error('Docker API request timed out')));
+        req.on('error', reject);
+        req.end();
+    });
+}
+
 // Restart MASS with a three-path cascade:
 //   1. Native HA Supervisor — this app running AS an HA add-on; SUPERVISOR_TOKEN is
 //                             auto-injected, nothing to configure. Tried first since
 //                             its presence is a hard signal of which scenario we're in.
-//   2. Docker socket        — works when MASS is on the same Docker host as this app
+//   2. Docker Engine API    — MASS on the same Docker host; /var/run/docker.sock or DOCKER_HOST (socket proxy)
 //   3. HA Supervisor (public API) — MASS is a Home Assistant add-on on a separate VM;
 //                             requires HA_TOKEN in .env (long-lived HA token)
 // Returns true if any path succeeded, false if all paths failed (non-fatal).
@@ -107,21 +166,12 @@ async function restartMassContainer() {
         return false;
     }
 
-    // --- Path 2: Docker socket (MASS co-hosted with this app) ---
-    console.log(`[MASS Restart] Trying Docker socket restart for "${containerName}"...`);
+    // --- Path 2: Docker Engine API (MASS co-hosted with this app; socket or DOCKER_HOST proxy) ---
+    let dockerLabel = '/var/run/docker.sock';
+    try { dockerLabel = resolveDockerTarget().label; } catch (e) {}
+    console.log(`[MASS Restart] Trying Docker restart for "${containerName}" via ${dockerLabel}...`);
     try {
-        await new Promise((resolve, reject) => {
-            const req = http.request({
-                socketPath: '/var/run/docker.sock',
-                path: `/v1.41/containers/${containerName}/restart`,
-                method: 'POST',
-            }, (res) => {
-                if (res.statusCode === 204 || res.statusCode === 200) resolve(true);
-                else reject(new Error(`Docker API Status: ${res.statusCode}`));
-            });
-            req.on('error', reject);
-            req.end();
-        });
+        await dockerRestartContainer(containerName);
         console.log(`[MASS Restart] ✓ Docker socket restart successful.`);
         return true;
     } catch (dockerErr) {
@@ -144,8 +194,10 @@ async function restartMassContainer() {
             console.log(`[MASS Restart] ⚠️  HA Supervisor: MASS restart failed: ${detail}`);
         }
     } else if (!haToken) {
-        console.log(`[MASS Restart] ⚠️  HA_TOKEN not set — HA Supervisor path unavailable.`);
-        console.log(`[MASS Restart] ⚠️  For HA / separate VM setups, add HA_TOKEN to config/.env.`);
+        // Informational, not an error: this path is only for MASS running as a Home
+        // Assistant add-on on another machine. Standalone MASS users never need HA_TOKEN
+        // (issue #215 — the old wording read as if BSTH required Home Assistant).
+        console.log(`[MASS Restart] ℹ️  Skipping HA path — HA_TOKEN not set (only needed if MASS is a Home Assistant add-on on another machine).`);
     }
 
     // --- All paths exhausted ---
@@ -210,8 +262,9 @@ async function auditSpeakerConfig(baseUrl, reqConfig, massPlayers, speaker) {
     const sendspinId = Object.keys(currentValues).find(k => k.startsWith('spb_') && k.includes('||protocol||'))?.split('||')[0];
 
     if (!dlnaId && !airplayId) {
-        console.log(`[MASS Utils] ⏭️ ${player.name}: Protocols not yet populated by MA. Skipping — will enforce on next boot.`);
-        return;
+        // Return 'not_ready' so the boot enforcer can retry; it prints the final
+        // "will enforce on next boot" only after its retries are exhausted.
+        return 'not_ready';
     }
 
     const currentPref = currentValues['preferred_output_protocol']?.value || '';
@@ -335,9 +388,29 @@ async function enforcePlayerConfigs(speakers) {
         await new Promise(resolve => setTimeout(resolve, 15000));
 
         // --- STAGE 2: Core Configuration Audit ---
+        // A freshly (re)started MASS can list players well before their protocol keys
+        // hydrate (seen after a MASS upgrade: all speakers discovered, none hydrated 15s
+        // later). Retry only the not-ready speakers, re-fetching players/all each pass.
         console.log(`[MASS Utils] Auditing user-facing UI configurations...`);
-        for (const speaker of speakers) {
-            await auditSpeakerConfig(baseUrl, reqConfig, massPlayers, speaker);
+        const STAGE2_RETRIES = 3, STAGE2_RETRY_DELAY_MS = 15000;
+        let pending = speakers;
+        for (let pass = 0; pass <= STAGE2_RETRIES && pending.length; pass++) {
+            if (pass > 0) {
+                console.log(`[MASS Utils] ⏳ ${pending.length} speaker(s) not hydrated yet — retry ${pass}/${STAGE2_RETRIES} in ${STAGE2_RETRY_DELAY_MS / 1000}s...`);
+                await new Promise(resolve => setTimeout(resolve, STAGE2_RETRY_DELAY_MS));
+                const { data } = await axios.post(`${baseUrl}/api`, { command: "players/all", args: {} }, reqConfig).catch(() => ({ data: null }));
+                if (Array.isArray(data)) massPlayers = data;
+            }
+            const notReady = [];
+            for (const speaker of pending) {
+                const result = await auditSpeakerConfig(baseUrl, reqConfig, massPlayers, speaker);
+                if (result === 'not_ready') notReady.push(speaker);
+            }
+            pending = notReady;
+        }
+        for (const speaker of pending) {
+            const player = findPlayerForIp(massPlayers, speaker.ip);
+            console.log(`[MASS Utils] ⏭️ ${player?.name || speaker.name || speaker.ip}: Protocols still not populated by MA. Skipping — will enforce on next boot.`);
         }
     } catch (e) {
         console.error(`[MASS Utils] ❌ Verification failed: ${e.response?.data || e.message}`);
@@ -362,7 +435,11 @@ async function enforcePlayerConfigsForSpeaker(ip) {
         const { data: massPlayers } = await axios.post(`${baseUrl}/api`, { command: "players/all", args: {} }, reqConfig)
             .catch(() => ({ data: [] }));
 
-        await auditSpeakerConfig(baseUrl, reqConfig, massPlayers || [], { ip, name: ip });
+        const result = await auditSpeakerConfig(baseUrl, reqConfig, massPlayers || [], { ip, name: ip });
+        if (result === 'not_ready') {
+            console.log(`[MASS Utils] ⏭️ ${ip}: Protocols not yet populated by MA. Skipping — will enforce on next boot.`);
+            return;
+        }
         console.log(`[MASS Utils] ✅ Late-join enforcement complete for ${ip}.`);
     } catch (e) {
         console.error(`[MASS Utils] ❌ Late-join enforcement failed for ${ip}: ${e.response?.data || e.message}`);
