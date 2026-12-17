@@ -1,4 +1,4 @@
-# <img src="public/images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.7
+# <img src="public/images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.8
 
 **A free, open-source private SoundTouch cloud streaming service and application replacing the deactivated Bose Cloud Service to maintain 100% of the smart speaker functionality of your SoundTouch Speakers and Wireless Link. Physical Presets Included!**
 
@@ -8,16 +8,34 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 
 ---
 
-## ⚠️ Upgrading to v4.7
+## ⚠️ Upgrading to v4.8
 
-* **Application settings are being reinitialized.** Startup detects the old settings schema and backs up your existing `settings.json` to `settings.json.bak`. Re-configure Scheduled Play/Off, Power Off Timers, and other preferences on first boot.
+* **Music Assistant 2.11.0 or later is required.** Upgrade Music Assistant first. Earlier versions of SoundTouch Hybrid do not work with Music Assistant 2.11.
+* **Upgrading from v4.3 or earlier: application settings are reinitialized** (settings schema v4.4). Startup detects the old settings schema and backs up your existing `settings.json` to `settings.json.bak`. Re-configure Scheduled Play/Off, Power Off Timers, and other preferences on first boot.
 * **New `.env` schema in v4.2.** Startup copies a fresh `.env` template if neeeded into your directory and backs up your old file. Re-enter your values into the new `.env`.  Don't reuse your old `.env` file 
 * **New [`bose-soundtouch-hybrid.yml`](https://github.com/TJGigs/Bose-SoundTouch-Hybrid/blob/main/bose-soundtouch-hybrid.yml) required.** Download the current version.  Don't reuse an old copy.
 * Full upgrade steps: see [Installations](#installations) below.
 
 ---
 
-## 🛠️ V4.7 Bug Fixes & Enhancements
+## 🛠️ V4.8 Bug Fixes & Enhancements
+
+* ✅ Works with Music Assistant 2.11: Music Assistant 2.11 or later is now required (#220, #221)
+* ✅ Fixed MASS DLNA continuous-stream playback setting ("Flow Mode" now called Playback method "Continuous stream") on every DLNA speaker at startup
+* ✅ MASS login sessions now named "SoundTouch Hybrid", and old unused ones cleaned up automatically (#208)
+* ✅ MASS restart log messages name which restart path was used (#216)
+* ✅ New Server Logs tab on the Tools page: Live BSTH Server Log, Speaker Watchdog, and downloads of MASS log and diagnostics report
+* ✅ BSTH's Music Assistant error pop-up now shows failure reason (nothing playable, stream failed, speaker or music source unavailable)
+* ✅ Related to BSTH's Music Assistant error pop-up: "Auto-Reload DLNA & AirPlay on Connection Error" now runs only for true DLNA/AirPlay connection problems
+* ✅ Updated log message when a Spotify account is already playing on another speaker, and a new [Spotify Setup](public/docs/spotify/SPOTIFY_SETUP.md) guide (Spotify Soloist API key, multiple Spotify accounts)
+* ✅ Volume/Mute controls remain "Native" for the MASS Bose SoundTouch provider; otherwise they continue to be set to DLNA by BSTH to prevent volume jumps when using the AirPlay protocol (#217, #91)
+* ✅ Preset Watchdog renamed Speaker Watchdog
+
+---
+
+## ✨ V4.x Enhancements
+
+*(Full descriptions of all features below in **Application Key Features**. This is quick "What's new".)*
 
 * ✅ Janitor no longer reboots speakers that have Telnet/SSH permanently enabled (#207)
 * ✅ Speaker offline detection tolerates brief slow responses — no more offline/online flapping (#207)
@@ -28,13 +46,6 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 * ✅ Fixed local NAS album art on Now Playing with MA 2.10.15
 * ✅ Boot MASS player-config audit now retries speakers MA hasn't finished loading
 * ✅ Normal speaker cloud check-ins no longer logged as "incomplete handshake" (#214)
-
----
-
-## ✨ V4.x Enhancements
-
-*(Full descriptions of all features below in **Application Key Features**. This is quick "What's new".)*
-
 * ✅ Changed Clock time drift audit to always run on start up (#189)
 * ✅ Added option to also enforce UI Volume Min/Max Volume Slider Limits when pressing Physical speaker volumn buttons (#187)
 * ✅ Added Volume Min/Max Volume Slider Limits (#186, #187)
@@ -74,7 +85,7 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 * ✅ **Advanced Global and Favorites Search:** Expanded the search functionality with additional filters, including the ability to perform provider-specific searches.
 * ✅ **Auto-Resume Presets:** Speakers now remember if a preset was active when powered off and will automatically resume that specific preset upon the next power-on.
 * ✅ **In-App Update Notifications:** Automatically checks for new releases and displays a notification banner within the UI when a new version is available.
-* ✅ **Live Console Logging:** Integrated a real-time server log viewer directly into the System Tools page.
+* ✅ **Live Console Logging:** Integrated a real-time server log viewer directly into the System Tools page (Server Logs tab).
 * ✅ **Streamlined GHCR Deployment:** Transitioned from manual repository cloning to a pre-built GitHub Container Registry image. The system now automatically generates required configuration templates on first boot and performs startup configuration and version validation checks.
 * ✅ **Improved State Synchronization:** Completely replaced backend REST API polling with a more efficient, stable, and event-driven WebSocket architecture for improved speaker state and audio stream tracking.
 * ✅ **Music Assistant Native DLNA Metadata:** Takes advantage of Music Assistant's improved DLNA streaming by reading track metadata directly from the audio stream. The original API-based fetch has been streamlined into a lightweight "Watchdog" function that executes as a fallback only when needed. 
@@ -124,7 +135,7 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 
 * **Configurable Search Tabs:** Library search tabs are dynamically sourced from your active Music Assistant providers — choose which appear, and in what order.
 
-* **Preset Debugging Watchdog:** Opt-in, per-speaker logging of cloud/session events, for diagnosing a problem speaker without turning on full verbose logging everywhere.
+* **Speaker Watchdog:** Opt-in, per-speaker logging of cloud/session events, presets and online/offline changes, for diagnosing a problem speaker without turning on full verbose logging everywhere.
 
 * **On-Demand Config Enforcement:** The same automatic Music Assistant player-config audit that runs at boot can be triggered manually from the Tools page — no restart required to fix drift.
 
@@ -132,7 +143,7 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 
 ### ⚙️ Under-the-Hood
 
-* **Live Console Logging:** A real-time server log viewer built directly into the Tools page — no SSH or `docker logs` needed to see what the app is doing.
+* **Live Console Logging:** A real-time server log viewer built directly into the Tools page (Server Logs tab) — no SSH or `docker logs` needed to see what the app is doing. The same tab downloads Music Assistant's own log and diagnostics report (needs a Music Assistant admin account).
 
 * **In-App Update Notifications:** Automatically checks for new releases and shows a banner in the UI when one's available.
 
@@ -216,7 +227,7 @@ It runs locally on your network (NAS, PC, or Home Assistant add-on) and intercep
 
 ***You must verify your SoundTouch speakers and streaming providers are fully working inside of Music Assistant before installing SoundTouch Hybrid.***
 
-Install Music Assistant (MASS): ***version 2.10.15 or later is required***
+Install Music Assistant (MASS): ***version 2.11.0 or later is required***
 
 1. **For installation instructions and troubleshooting, use Music Assistant Help** — setup, providers, speaker testing, playback issues, etc.
    * See [MASS GitHub](https://github.com/music-assistant/server) and [MASS Website](https://www.music-assistant.io/installation)
@@ -234,6 +245,7 @@ Install Music Assistant (MASS): ***version 2.10.15 or later is required***
    * **AirPlay** is supported. It does provide continuous live track-title updates on the speaker's LED display, whereas Music Assistant's DLNA stream currently only updates the speaker's LED display for the first track of a multi-track stream.
 
 4. **Add/Configure Music Sources:** Add your streaming providers (Spotify, TuneIn, local NAS, etc). Uncheck any options to sync/import/cache the source into the local Music Assistant database. This ensures your providers are live rather than copied to a local cache.
+   * **Spotify:** The Music Assistant 2.11 Spotify provider now uses "Spotify Soloist", which needs a free Soloist API key from Spotify. This means if you want to play multiple different Spotify source streams at the same time on different speakers (any speaker defined to MASS) then you need more than 1 Spotify account defined to MASS. They can be individual accounts or Family plan member accounts. This is a Music Assistant requirement for any speaker, not a SoundTouch Hybrid one. Step-by-step setup with screenshots: [Spotify Setup](public/docs/spotify/SPOTIFY_SETUP.md).
 
 5. **Configure Players (Speakers):** For each SoundTouch speaker Music Assistant discovers, set its **"Preferred Output Protocol"** to **DLNA** (recommended) or AirPlay. Change it from the **Auto-Select** default.
    * SoundTouch Hybrid enforces Preferred Output Protocol-specific required settings on startup and can also be triggered manually on the Tools page.

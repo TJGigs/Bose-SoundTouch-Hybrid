@@ -47,10 +47,12 @@ const maHealthBannerHTML = `
         <button class="banner-close" onclick="dismissHealthModal()">&times;</button>
     </div>
     <div class="banner-body">
-        Music Assistant reported a playback failure. How to fix it:
+        Music Assistant reported a playback failure.
+        <div id="mass-error-reason" style="display:none; margin: 8px 0; padding: 8px 10px; border-left: 3px solid #e74c3c; background: rgba(231,76,60,0.12); color: #fff;"></div>
+        How to fix it:
         <ul>
             <li>
-                <strong>Invalid Media (Empty album, dead stream):</strong><br>
+                <strong>Nothing playable (empty album, dead stream, or the streaming service refused playback, e.g. Spotify):</strong><br>
                 No restart needed. <strong>Dismiss</strong> this message. It will clear on next successful playback.
             </li>
             <li>
@@ -171,6 +173,12 @@ setInterval(async () => {
             
             // Because the backend gatekeeper now intercepts auto-restarts silently,
             // if this returns false, it means the user WANTS to see the manual banner!
+            // Show which failure this is (text comes from the server's health reason)
+            const reasonEl = document.getElementById('mass-error-reason');
+            if (reasonEl) {
+                reasonEl.textContent = h.reason ? `Reason: ${h.reason}` : '';
+                reasonEl.style.display = h.reason ? 'block' : 'none';
+            }
             if (banner && banner.style.display !== 'flex' && !banner.dataset.dismissed) {
                 banner.style.display = 'flex';
             }

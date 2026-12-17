@@ -66,6 +66,7 @@
         <div class="nav-tabs manager-main-tabs" style="margin-bottom: 20px;">
             <button class="nav-btn active" data-tab="preferences" onclick="switchToolsTab('preferences')">Application Preferences</button>
             <button class="nav-btn" data-tab="services" onclick="switchToolsTab('services')">System Services & Tools</button>
+            <button class="nav-btn" data-tab="logs" onclick="switchToolsTab('logs')">Server Logs</button>
         </div>
 
 		<div id="tab-preferences" class="tools-subpage">
@@ -394,34 +395,6 @@
 
 
 			
-			<div class="card card-accent-danger" style="margin-bottom: 25px; height:auto;">
-				<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleLogWindow()">
-					<h3 style="margin:0;">🖥️ Live Server Logs</h3>
-					<span id="log-chevron" style="color: var(--text-secondary); font-size: 1.2em;">▼</span>
-				</div>
-				<div class="sub-head" style="margin-top: 5px; margin-bottom: 0;">Captures the last 1000 console events from the Node.js server.</div>
-
-				<div id="log-container" style="display: none; margin-top: 15px;">
-					<textarea id="live-log-viewer" class="console-preview" style="height: 300px;" readonly></textarea>
-
-					<div style="display: flex; gap: 15px; margin-top: 15px; align-items: center; flex-wrap: wrap;">
-						<button class="btn" onclick="fetchLogs()">🔄 Refresh</button>
-
-						<label style="font-size: 0.9em; color: var(--text); display: flex; align-items: center; gap: 6px; cursor: pointer;">
-							<input type="checkbox" id="auto-refresh-toggle" onchange="toggleAutoRefresh()" style="width: auto;">
-							Auto-Update
-						</label>
-
-						<label style="font-size: 0.9em; color: var(--text); display: flex; align-items: center; gap: 6px; cursor: pointer;">
-							<input type="checkbox" id="verbose-debug-toggle" onchange="toggleVerboseDebug()" style="width: auto;">
-							Verbose Debug
-						</label>
-
-						<button class="btn primary" style="background:#3498db; color:white; border:none; margin-left: auto;" onclick="downloadLogs()">💾 Download .txt</button>
-					</div>
-				</div>
-			</div>
-
 			<div id="speaker-config-card" class="card card-accent" style="margin-bottom: 25px; height:auto; display:none;">
 				<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleSpeakerConfigWindow()">
 					<h3 style="margin:0;">🔊 Speaker Configuration</h3>
@@ -457,44 +430,6 @@
 				</div>
 			</div>
 
-			<div class="card card-accent-orange" style="margin-bottom: 25px; height:auto;">
-			<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="const el = document.getElementById('presetWatchdogCollapse'); el.style.display = el.style.display === 'none' ? 'block' : 'none';">
-				<h3 style="margin:0;">🔁 Preset Watchdog</h3>
-				<span id="presetWatchdogCount" style="background: var(--input-bg); padding: 4px 8px; border-radius: 4px; font-family: monospace; font-size: 0.9em; border: 1px solid var(--border);">0 Speakers</span>
-			</div>
-			<div class="sub-head" style="margin-top: 5px; margin-bottom: 0;">Queries presets every 5 min, captures cloud events, speaker log lines and online/offline changes to a 24hr rolling log, and supports on-demand preset re-writes per speaker. Only needed for speakers with intermittent preset loss — most speakers won't need this.</div>
-
-			<div id="presetWatchdogCollapse" style="display: none; margin-top: 15px;">
-				<ul id="presetWatchdogList" style="list-style: none; padding: 0; margin-bottom: 15px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden;">
-					<li id="presetWatchdogEmpty" style="padding: 10px; background: var(--input-bg); color: var(--text-secondary); font-style: italic;">No speakers flagged.</li>
-				</ul>
-
-				<div style="display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;">
-					<div style="flex-grow: 1; min-width: 150px;">
-						<label style="display:block; font-size:0.75em; color:var(--text-secondary); margin-bottom:5px;">SPEAKER</label>
-						<select id="newWatchdogSpeaker" style="width:100%; background:var(--input-bg); color:var(--input-text); border:1px solid var(--border); padding:8px; border-radius:4px;">
-							<option value="" disabled selected>Select speaker...</option>
-						</select>
-					</div>
-					<div>
-						<button id="addWatchdogSpeakerBtn" class="btn primary" style="white-space: nowrap; background: #f39c12; border:none; padding: 8px 15px;" onclick="addWatchdogSpeaker()">
-							➕ Add
-						</button>
-					</div>
-				</div>
-
-				<div id="watchdog-log-container" style="display:none; margin-top:15px;">
-					<div style="font-size:0.85em; color:var(--text-secondary); margin-bottom:8px;">Viewing: <span id="watchdog-log-label" style="color:var(--text); font-weight:bold;"></span></div>
-					<textarea id="watchdog-log-viewer" class="console-preview" style="height:300px;" readonly></textarea>
-					<div style="display:flex; gap:15px; margin-top:15px; align-items:center; flex-wrap:wrap;">
-						<button class="btn" onclick="fetchWatchdogLog()">🔄 Refresh</button>
-						<button class="btn primary" style="background:#3498db; color:white; border:none; margin-left:auto;" onclick="downloadWatchdogLog()">💾 Download .txt</button>
-					</div>
-				</div>
-
-			</div>
-			</div>
-				
 			<div class="card card-accent-teal" style="margin-bottom: 25px; height:auto;">
 				<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleWifiWindow()">
 					<h3 style="margin:0;">📶 Wi-Fi Provisioning</h3>
@@ -528,6 +463,85 @@
 				</div>
 			</div>
 
+		</div>
+		<div id="tab-logs" class="tools-subpage" style="display:none">
+			<div class="card card-accent-danger" style="margin-bottom: 25px; height:auto;">
+				<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleLogWindow()">
+					<h3 style="margin:0;">🖥️ Live BSTH Server Log</h3>
+					<span id="log-chevron" style="color: var(--text-secondary); font-size: 1.2em;">▲</span>
+				</div>
+				<div class="sub-head" style="margin-top: 5px; margin-bottom: 0;">Captures the last 1000 console events from the Node.js server.</div>
+
+				<div id="log-container" style="display: block; margin-top: 15px;">
+					<textarea id="live-log-viewer" class="console-preview" style="height: 300px;" readonly></textarea>
+
+					<div style="display: flex; gap: 15px; margin-top: 15px; align-items: center; flex-wrap: wrap;">
+						<button class="btn" onclick="fetchLogs()">🔄 Refresh</button>
+
+						<label style="font-size: 0.9em; color: var(--text); display: flex; align-items: center; gap: 6px; cursor: pointer;">
+							<input type="checkbox" id="auto-refresh-toggle" onchange="toggleAutoRefresh()" style="width: auto;">
+							Auto-Update
+						</label>
+
+						<label style="font-size: 0.9em; color: var(--text); display: flex; align-items: center; gap: 6px; cursor: pointer;">
+							<input type="checkbox" id="verbose-debug-toggle" onchange="toggleVerboseDebug()" style="width: auto;">
+							Verbose Debug
+						</label>
+
+						<button class="btn primary" style="background:#3498db; color:white; border:none; margin-left: auto;" onclick="downloadLogs()">💾 Download BSTH log</button>
+					</div>
+				</div>
+			</div>
+
+
+			<div class="card card-accent-orange" style="margin-bottom: 25px; height:auto;">
+			<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="const el = document.getElementById('presetWatchdogCollapse'); el.style.display = el.style.display === 'none' ? 'block' : 'none';">
+				<h3 style="margin:0;">🔁 Speaker Watchdog</h3>
+				<span id="presetWatchdogCount" style="background: var(--input-bg); padding: 4px 8px; border-radius: 4px; font-family: monospace; font-size: 0.9em; border: 1px solid var(--border);">0 Speakers</span>
+			</div>
+			<div class="sub-head" style="margin-top: 5px; margin-bottom: 0;">Queries presets every 5 min, captures cloud events, speaker log lines and online/offline changes to a 24hr rolling log, and supports on-demand preset re-writes per speaker. Only needed for speakers with intermittent preset loss or unexplained wake-ups and drop-outs — most speakers won't need this.</div>
+
+			<div id="presetWatchdogCollapse" style="display: none; margin-top: 15px;">
+				<ul id="presetWatchdogList" style="list-style: none; padding: 0; margin-bottom: 15px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden;">
+					<li id="presetWatchdogEmpty" style="padding: 10px; background: var(--input-bg); color: var(--text-secondary); font-style: italic;">No speakers flagged.</li>
+				</ul>
+
+				<div style="display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;">
+					<div style="flex-grow: 1; min-width: 150px;">
+						<label style="display:block; font-size:0.75em; color:var(--text-secondary); margin-bottom:5px;">SPEAKER</label>
+						<select id="newWatchdogSpeaker" style="width:100%; background:var(--input-bg); color:var(--input-text); border:1px solid var(--border); padding:8px; border-radius:4px;">
+							<option value="" disabled selected>Select speaker...</option>
+						</select>
+					</div>
+					<div>
+						<button id="addWatchdogSpeakerBtn" class="btn primary" style="white-space: nowrap; background: #f39c12; border:none; padding: 8px 15px;" onclick="addWatchdogSpeaker()">
+							➕ Add
+						</button>
+					</div>
+				</div>
+
+				<div id="watchdog-log-container" style="display:none; margin-top:15px;">
+					<div style="font-size:0.85em; color:var(--text-secondary); margin-bottom:8px;">Viewing: <span id="watchdog-log-label" style="color:var(--text); font-weight:bold;"></span></div>
+					<textarea id="watchdog-log-viewer" class="console-preview" style="height:300px;" readonly></textarea>
+					<div style="display:flex; gap:15px; margin-top:15px; align-items:center; flex-wrap:wrap;">
+						<button class="btn" onclick="fetchWatchdogLog()">🔄 Refresh</button>
+						<button class="btn primary" style="background:#3498db; color:white; border:none; margin-left:auto;" onclick="downloadWatchdogLog()">💾 Download .txt</button>
+					</div>
+				</div>
+
+			</div>
+			</div>
+				
+
+			<div class="card card-accent-purple" style="margin-bottom: 25px; height:auto;">
+				<h3 style="margin:0;">🎵 Music Assistant Diagnostics</h3>
+				<div class="sub-head" style="margin-top: 5px; margin-bottom: 0;">Downloads Music Assistant's own log, and its redacted diagnostics report (the file Music Assistant's issue form asks for).</div>
+				<div style="display: flex; gap: 15px; margin-top: 15px; align-items: center; flex-wrap: wrap;">
+					<button class="btn primary" style="background:#3498db; color:white; border:none;" onclick="downloadMassFile('mass_log', this)">💾 Download MASS log</button>
+					<button class="btn primary" style="background:#3498db; color:white; border:none;" onclick="downloadMassFile('mass_diagnostics', this)">💾 Download MASS diagnostics</button>
+				</div>
+				<div style="margin-top: 10px; font-size: 0.82em; color: var(--text-secondary);">Requires a Music Assistant admin account. Whether BSTH signs in with MASS_USERNAME/MASS_PASSWORD or MASS_TOKEN, that user (or the user who created the token) must be an admin in Music Assistant.</div>
+			</div>
 		</div>
 	</div>
 	<div id="doc-modal" class="modal">
@@ -719,6 +733,36 @@
 		    document.querySelectorAll('.nav-tabs .nav-btn').forEach(btn => {
 		        btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
 		    });
+		    // Live BSTH Server Log starts open on the Server Logs tab: fetch on entry, and only
+		    // keep the Auto-Update timer running while the tab is in view.
+		    clearInterval(liveLogTimer);
+		    if (tabName === 'logs' && document.getElementById('log-container').style.display !== 'none') {
+		        fetchLogs();
+		        if (document.getElementById('auto-refresh-toggle').checked) liveLogTimer = setInterval(fetchLogs, 2000);
+		    }
+		}
+
+		async function downloadMassFile(kind, btn) {
+		    const label = btn.innerText;
+		    btn.disabled = true;
+		    btn.innerText = '⏳ Fetching...';
+		    try {
+		        const res = await fetch(`api/admin/${kind}`);
+		        if (!res.ok) return alert(await res.text());
+		        const disposition = res.headers.get('Content-Disposition') || '';
+		        const name = (disposition.match(/filename="([^"]+)"/) || [])[1] || `${kind}.txt`;
+		        const a = document.createElement('a');
+		        a.href = URL.createObjectURL(await res.blob());
+		        a.download = name;
+		        document.body.appendChild(a);
+		        a.click();
+		        document.body.removeChild(a);
+		    } catch (e) {
+		        alert(`Could not reach the BSTH server: ${e.message}`);
+		    } finally {
+		        btn.disabled = false;
+		        btn.innerText = label;
+		    }
 		}
 
 		function hourOptions(selectedHour) {
@@ -1161,7 +1205,7 @@
 		    a.click();
 		    document.body.removeChild(a);
 		}
-		let liveLogTimer = null;
+		var liveLogTimer = null; // var: switchToolsTab() reads it and is defined earlier in this script
 
 		function toggleLogWindow() {
 		    const container = document.getElementById('log-container');

@@ -65,6 +65,12 @@ async function discoverMusicAssistantAppSlug() {
     return candidate ? candidate.slug : null;
 }
 
+// Log prefixes naming each restart path (issue #216), so a user's log always says
+// which path was tried, and which one worked or failed.
+const RESTART_PATH_1 = 'Path 1 of 3 (Home Assistant add-on, local Supervisor)';
+const RESTART_PATH_2 = 'Path 2 of 3 (Docker';   // closed with the socket/proxy label at runtime
+const RESTART_PATH_3 = 'Path 3 of 3 (remote Home Assistant';
+
 // Path 1 of the cascade below: this app installed AS an HA add-on, restarting the
 // sibling Music Assistant add-on via the Supervisor's own internal API
 // (SUPERVISOR_TOKEN, auto-provided, no setup).
@@ -73,9 +79,9 @@ async function restartViaSupervisor() {
     if (!appSlug) {
         throw new Error('Music Assistant was not found via Supervisor.');
     }
-    console.log(`[MASS Restart] Trying HA Supervisor restart for "${appSlug}"...`);
+    console.log(`[MASS Restart] ${RESTART_PATH_1}: trying restart of add-on "${appSlug}"...`);
     await supervisorRequest(`/addons/${appSlug}/restart`, 'POST');
-    console.log(`[MASS Restart] ✓ HA Supervisor: MASS restart command accepted.`);
+    console.log(`[MASS Restart] ${RESTART_PATH_1}: ✓ restart command accepted.`);
     return true;
 }
 
@@ -157,51 +163,53 @@ async function restartMassContainer() {
         try {
             return await restartViaSupervisor();
         } catch (e) {
-            console.log(`[MASS Restart] ⚠️  Supervisor restart failed: ${e.message}`);
+            console.log(`[MASS Restart] ${RESTART_PATH_1}: ⚠️  failed: ${e.message}`);
         }
     }
 
     if (!containerName) {
-        console.log(`[MASS Restart] ⚠️  MASS_CONTAINER_NAME not set in .env — skipping restart.`);
+        console.log(`[MASS Restart] ⚠️  MASS_CONTAINER_NAME not set in .env — Paths 2 and 3 (Docker, remote Home Assistant) need it. Could not restart MASS.`);
         return false;
     }
 
     // --- Path 2: Docker Engine API (MASS co-hosted with this app; socket or DOCKER_HOST proxy) ---
     let dockerLabel = '/var/run/docker.sock';
     try { dockerLabel = resolveDockerTarget().label; } catch (e) {}
-    console.log(`[MASS Restart] Trying Docker restart for "${containerName}" via ${dockerLabel}...`);
+    const path2 = `${RESTART_PATH_2} via ${dockerLabel})`;
+    console.log(`[MASS Restart] ${path2}: trying restart of container "${containerName}"...`);
     try {
         await dockerRestartContainer(containerName);
-        console.log(`[MASS Restart] ✓ Docker socket restart successful.`);
+        console.log(`[MASS Restart] ${path2}: ✓ restart successful.`);
         return true;
     } catch (dockerErr) {
-        console.log(`[MASS Restart] ⚠️  Docker socket failed: ${dockerErr.message}`);
+        console.log(`[MASS Restart] ${path2}: ⚠️  failed: ${dockerErr.message}`);
     }
 
     // --- Path 3: HA Supervisor API, public (MASS as HA add-on on a separate VM) ---
     if (haToken && massIp) {
-        console.log(`[MASS Restart] Trying HA Supervisor API at ${massIp}:${haPort} ("${containerName}")...`);
+        const path3 = `${RESTART_PATH_3} at ${massIp}:${haPort})`;
+        console.log(`[MASS Restart] ${path3}: trying restart of add-on "${containerName}"...`);
         try {
             await axios.post(
                 `http://${massIp}:${haPort}/api/services/hassio/addon_restart`,
                 { addon: containerName },
                 { headers: { 'Authorization': `Bearer ${haToken}`, 'Content-Type': 'application/json' }, timeout: 60000 }
             );
-            console.log(`[MASS Restart] ✓ HA Supervisor: MASS restart command accepted.`);
+            console.log(`[MASS Restart] ${path3}: ✓ restart command accepted.`);
             return true;
         } catch (haErr) {
             const detail = haErr.response ? `HTTP ${haErr.response.status}` : haErr.message;
-            console.log(`[MASS Restart] ⚠️  HA Supervisor: MASS restart failed: ${detail}`);
+            console.log(`[MASS Restart] ${path3}: ⚠️  failed: ${detail}`);
         }
     } else if (!haToken) {
         // Informational, not an error: this path is only for MASS running as a Home
         // Assistant add-on on another machine. Standalone MASS users never need HA_TOKEN
         // (issue #215 — the old wording read as if BSTH required Home Assistant).
-        console.log(`[MASS Restart] ℹ️  Skipping HA path — HA_TOKEN not set (only needed if MASS is a Home Assistant add-on on another machine).`);
+        console.log(`[MASS Restart] ${RESTART_PATH_3}): ℹ️  skipped — HA_TOKEN not set (only needed if MASS is a Home Assistant add-on on another machine).`);
     }
 
     // --- All paths exhausted ---
-    console.log(`[MASS Restart] ⚠️  Could not restart MASS — it will continue running in its current state.`);
+    console.log(`[MASS Restart] ⚠️  Could not restart MASS by any path (see the Path lines above) — it will continue running in its current state.`);
     return false;
 }
 
@@ -286,12 +294,23 @@ async function auditSpeakerConfig(baseUrl, reqConfig, massPlayers, speaker) {
         activeId = dlnaId;
     }
 
+    // Volume/mute go through DLNA (true 0-100 hardware level; BSTH's volume sync is built
+    // on it) even when AirPlay is the preferred output: only volume and mute commands
+    // take the DLNA route, the audio still streams over AirPlay. Issue #91: with AirPlay
+    // preferred, volume control "None" reset the speaker to 0 when switching presets and
+    // "Auto-select" (MASS 2.11: "Follow protocol") dropped it to about 25%, because
+    // AirPlay volume uses its own scale; DLNA kept the speaker's real level.
+    // The one exception is "native": MASS only offers it when its own Bose
+    // SoundTouch provider controls the speaker, and MASS then keeps an AirPlay session at
+    // the speaker's own level instead of jumping to 100% (issue #217, MASS PR #8176).
+    const keepNative = (key) => currentValues[key]?.value === 'native';
+
     const targetConfigs = {
         "power_control": "none",
         "auto_play": false,
         "tts_pre_announce": false,
-        "volume_control": dlnaId,
-        "mute_control":   dlnaId,
+        "volume_control": keepNative('volume_control') ? undefined : dlnaId,
+        "mute_control":   keepNative('mute_control')   ? undefined : dlnaId,
         "play_media_overrides_group": true,
         // MASS min/max volume RESCALES (0-100 mapped onto min..max, device reports
         // reverse-scaled) rather than clamping, and since MA 2.10.x actively corrects
@@ -303,10 +322,13 @@ async function auditSpeakerConfig(baseUrl, reqConfig, massPlayers, speaker) {
         "preferred_output_protocol": activeId,
         [`${activeId}||protocol||enabled`]: true,
         ...(sendspinId ? { [`${sendspinId}||protocol||enabled`]: false } : {}),
-        // flow_mode/replace_pause_with_stop only exist on the DLNA protocol object (not AirPlay),
-        // so these pin regardless of which protocol is currently preferred.
+        // playback_method/replace_pause_with_stop are DLNA settings (AirPlay is always
+        // "continuous"), so these pin regardless of which protocol is currently preferred.
+        // "continuous" is MASS's flow mode: the whole queue as one stream, because DLNA
+        // Next Track is broken on SoundTouch hardware. MASS defaults these speakers to
+        // "player_queue" since they advertise SetNextAVTransportURI.
         ...(dlnaId ? {
-            [`${dlnaId}||protocol||flow_mode`]: true,
+            [`${dlnaId}||protocol||playback_method`]: "continuous",
             [`${dlnaId}||protocol||replace_pause_with_stop`]: false
         } : {})
     };
@@ -341,6 +363,26 @@ async function auditSpeakerConfig(baseUrl, reqConfig, massPlayers, speaker) {
         }, reqConfig);
     } else {
         console.log(`[MASS Utils] ${player.name} (${activeMode.toUpperCase()}) user-facing config verified.`);
+    }
+
+    await enforceQueueAutoplayOff(baseUrl, reqConfig, player);
+}
+
+// Autoplay ("Don't stop the music") lives on the player's queue, not in its player
+// config. MASS 2.11 turns it on by default, which keeps a finished preset album or
+// playlist going with similar tracks. BSTH plays only what the user asked for, so it
+// is switched off here (boot/late-join) and on every play (mass.js applySettings).
+async function enforceQueueAutoplayOff(baseUrl, reqConfig, player) {
+    try {
+        const queuesRes = await axios.post(`${baseUrl}/api`, { command: "player_queues/all" }, reqConfig);
+        const queue = (queuesRes.data || []).find(q => q.queue_id === player.player_id);
+        if (!queue || queue.autoplay_enabled !== true) return;
+        console.log(`[MASS Utils] ⚠️ UI drift detected on ${player.name}. Queue autoplay: true → false`);
+        await axios.post(`${baseUrl}/api`, {
+            command: "player_queues/autoplay", args: { queue_id: player.player_id, autoplay_enabled: false }
+        }, reqConfig);
+    } catch (e) {
+        console.error(`[MASS Utils] ❌ Could not switch off queue autoplay on ${player.name}: ${e.response?.data || e.message}`);
     }
 }
 
@@ -458,6 +500,41 @@ async function runEnforcePlayerConfigs() {
     }
 }
 
+
+// GET /api/admin/mass_log and /api/admin/mass_diagnostics
+// Tools → Logs → Music Assistant Diagnostics download buttons. Served as attachments.
+function sendMassDownloadError(res, what, e) {
+    const status = e.response?.status;
+    const msg = status === 403
+        ? 'Music Assistant refused: the MASS account BSTH signs in with is not an admin. Whether BSTH uses MASS_USERNAME/MASS_PASSWORD or MASS_TOKEN, that user (or the user who created the token) must be a Music Assistant admin.'
+        : `Could not get the Music Assistant ${what}: ${e.message}`;
+    console.error(`[Admin] ❌ MASS ${what} download failed (${status || 'no HTTP status'}): ${e.message}`);
+    res.status(status === 403 ? 403 : 502).type('text/plain').send(msg);
+}
+
+router.get('/mass_log', async (req, res) => {
+    try {
+        const log = await mass.getMassLog();
+        const day = new Date().toISOString().slice(0, 10);
+        console.log(`[Admin] 📥 MASS log downloaded via Web UI (${log.length} bytes).`);
+        res.set('Content-Disposition', `attachment; filename="music-assistant-log-${day}.txt"`);
+        res.type('text/plain').send(log);
+    } catch (e) {
+        sendMassDownloadError(res, 'log', e);
+    }
+});
+
+router.get('/mass_diagnostics', async (req, res) => {
+    try {
+        const report = await mass.getMassDiagnostics();
+        const day = new Date().toISOString().slice(0, 10);
+        console.log(`[Admin] 📥 MASS diagnostics report downloaded via Web UI.`);
+        res.set('Content-Disposition', `attachment; filename="music-assistant-diagnostics-${day}.json"`);
+        res.type('application/json').send(JSON.stringify(report, null, 2));
+    } catch (e) {
+        sendMassDownloadError(res, 'diagnostics report', e);
+    }
+});
 
 // POST /api/admin/restart_ma
 router.post('/restart_ma', async (req, res) => {

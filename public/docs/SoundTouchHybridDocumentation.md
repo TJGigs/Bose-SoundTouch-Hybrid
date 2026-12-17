@@ -1,4 +1,4 @@
-# <img src="../images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.7
+# <img src="../images/hybrid_icon.png" width="30"> Bose SoundTouch Hybrid v4.8
 
 **A free, open-source private SoundTouch cloud streaming service and application replacing the deactivated Bose Cloud Service to maintain 100% of the smart speaker functionality of SoundTouch Speakers and Wireless Link. Physical Presets Included!**
 
@@ -12,7 +12,7 @@ It runs locally on the user's network (NAS, PC, or Home Assistant add-on) and in
 
 1. Introduction & Vision — the Bose Cloud's end-of-life and the goal to preserve the native SoundTouch experience
 2. System Architecture — Cloud Emulation, Music Assistant, Hybrid Bridge, Unified Web App, Standalone Docker and Home Assistant add-on
-3. Technical Constraints & Adaptations — solutions behind cloud emulation, presets, speaker detection, hardware grouping, stereo pairing, self-healing, preset recovery, speaker clock/timezone, and protocol tradeoffs
+3. Technical Constraints & Adaptations — solutions behind cloud emulation, presets, speaker detection, hardware grouping, stereo pairing, self-healing, preset recovery, speaker clock/timezone, protocol tradeoffs, and the Music Assistant player settings this app enforces
 
 ---
 
@@ -194,6 +194,7 @@ Legacy SoundTouch hardware introduces significant latency (1–4 seconds) when c
 - **Zombie Stream Killer** — rapid source switching can leave the legacy Bose HTTP engine unable to close a previous connection, locking memory and draining resources. Before establishing a new stream, the system scans for orphaned sessions and forcefully terminates any it finds.
 - **State Debouncing & Event Throttling** — adjusting volume or grouping speakers can trigger a flood of duplicate WebSocket updates (sliding a volume slider might fire ten XML blasts). A debounce filter waits for the hardware to settle before pushing the final state to the UI and MASS.
 - **Optimistic Execution** — legacy HTTP timeouts (port 8090) frequently throw errors even when the command actually succeeded on the speaker milliseconds later. A `Force_Success` flag assumes success on a non-fatal timeout and updates the UI immediately, masking the hardware's slow response times.
+- **Music Assistant Error Banner & Auto-Reload** — when Music Assistant refuses a command, `mass.js` reads the HTTP status and `error_code` that Music Assistant 2.11+ returns and stores a plain-language reason, shown on the web app's error pop-up ("Reason:" line) and in the log. Only DLNA/AirPlay connection problems (speaker unavailable, DLNA/AirPlay provider unavailable, or a persistent HTTP 500) are marked as fixable by reloading the DLNA & AirPlay providers, which the **Auto-Reload DLNA & AirPlay on Connection Error** preference does automatically. Nothing playable (404), a failed stream (502) and an unavailable music source such as Spotify (503) show the pop-up but never auto-reload, since a reload cannot fix them. A busy streaming account (409) and a rate limit (429) are logged only.
 - **Primary/Secondary Command Redirection** — sending a command directly to a Secondary (slave) speaker in a hardware group often fails or breaks sync. The Bridge pre-checks every command and transparently redirects it to the group's Primary if needed.
 
 ### 3.11 Observability: "Record Everything"
@@ -202,13 +203,15 @@ Because the legacy Bose API often fails silently (returning `200 OK` even when i
 
 **What it captures:** every physical key press and UI button click; detailed self-healing recovery actions (e.g., "Speaker is OFF. Waking up..." or "Retry 2/2 for play_media..."); real-time group topology changes; and the routing logic behind why a given command went to MASS instead of the speaker directly.
 
+**Where to find it.** The Tools page's Server Logs tab holds the Live BSTH Server Log (last 1000 console lines), the Speaker Watchdog's per-speaker 24-hour logs, and downloads of Music Assistant's own log (`logging/get`) and redacted diagnostics report (`diagnostics/get`). Both Music Assistant commands require the `system.manage` scope, so the MASS account this app signs in with — or the user a `MASS_TOKEN` was created by — must be a Music Assistant admin.
+
 **Why it remains.** High-level logging is deliberately left active in production. In an environment where network latency or hardware quirks can cause random dropouts, these logs are the only way to trace why a speaker failed to group or play, and to distinguish a code bug from a hardware timeout.
 
 ### 3.12 Protocol Considerations: DLNA/UPnP vs. AirPlay 2
 
 **DLNA's advantages:** it's the native implementation of the SoundTouch hardware, and the system's self-healing, latency management, and state polling were originally built and most heavily tested against it. DLNA also maintains a proper paused session (see §3.8) — AirPlay pause terminates the stream outright on this firmware, which the `AIRPLAY_PAUSE_INTENT` flag works around rather than something DLNA needs to compensate for at all. In hands-on testing, DLNA has also proven more stable overall and quicker to respond to transport controls and state changes than AirPlay.
 
-**DLNA's Flow Mode trade-off:** older SoundTouch hardware won't automatically advance to the next track over DLNA/UPnP — it treats one song as a completed session and stops. Music Assistant detects this and applies "Flow Mode," stitching the entire queue into one continuous audio stream so the speaker never sees a track boundary to stop on. The trade-off: the continuous stream strips out per-track metadata normally found in individual file headers. The Web Admin UI works around this with a side-channel fetch — it queries the Music Assistant API directly for real-time artwork, artist, and track name rather than relying on the stream itself — but the speaker's own physical LED display has no equivalent workaround: it correctly shows the standard metadata (song title and artist) for the first track of the stream, then stays stuck on that same first-track info for every subsequent track in the same Flow Mode session.
+**DLNA's Flow Mode trade-off:** older SoundTouch hardware won't automatically advance to the next track over DLNA/UPnP — it treats one song as a completed session and stops. Music Assistant applies "Flow Mode" (since MASS 2.11: Playback method **Continuous stream**, which BSTH sets on every speaker's DLNA protocol at boot), stitching the entire queue into one continuous audio stream so the speaker never sees a track boundary to stop on. The trade-off: the continuous stream strips out per-track metadata normally found in individual file headers. The Web Admin UI works around this with a side-channel fetch — it queries the Music Assistant API directly for real-time artwork, artist, and track name rather than relying on the stream itself — but the speaker's own physical LED display has no equivalent workaround: it correctly shows the standard metadata (song title and artist) for the first track of the stream, then stays stuck on that same first-track info for every subsequent track in the same Flow Mode session.
 
 **AirPlay's advantage:** it provides continuous, per-track metadata to the speaker's own physical LED display for every track, sidestepping the Flow Mode limitation above entirely.
 
@@ -228,8 +231,8 @@ This recovery is automatic out of the box — nothing to configure, nothing to o
 Two optional extras add coverage beyond boot-time, for users who want them — neither is required for the recovery above to work:
 
 - **Nightly scheduled audit** — `runSpeakerAudit`, opt-in via the Tools page, catches drift that happens mid-session between boots instead of waiting for the next restart.
-- **Preset Watchdog** — opt-in, per-speaker recurring push, meant for actively debugging a specific speaker with a known history of chronic preset loss rather than for general protection.
-- **Manual "Push Now"** — always available on the Tools page for a one-click re-push on demand, independent of either opt-in setting.
+- **Speaker Watchdog** (named Preset Watchdog before v4.8; Tools → Server Logs tab) — opt-in, per-speaker recurring push, meant for actively debugging a specific speaker with a known history of chronic preset loss rather than for general protection.
+- **Manual "Push Now"** — always available on the Tools page (Speaker Watchdog card) for a one-click re-push on demand, independent of either opt-in setting.
 
 Because the push writes directly to NVRAM rather than replaying the original injection handshake, none of these paths require a reboot or interrupt whatever is currently playing.
 
@@ -243,7 +246,7 @@ The restart logic tries three paths in order, the first that applies wins:
 2. **Docker socket** — used when Music Assistant is a plain container co-hosted on the same Docker host as this app (the standalone deployment's default case). By default this talks to the mounted `/var/run/docker.sock`. Security-hardened setups that won't hand a container the raw socket can instead run a Docker socket proxy and set the standard `DOCKER_HOST` variable (`tcp://…` or `unix://…`) in the compose file; the shipped YML carries this as a commented-out option. Because this app runs with host networking it can't resolve other containers by name, so the proxy is published on the host's loopback and reached at `tcp://127.0.0.1:2375`. `DOCKER_HOST` is deliberately not offered in `.env`, since a blank `.env` line would override a value set in the compose file. The restart request uses Docker's unversioned API path, so it works across Docker Engine versions — Docker 29 rejects the older pinned API versions.
 3. **HA Supervisor, public API** — used when Music Assistant is a Home Assistant add-on running on a separate machine from this app; requires a long-lived HA access token (`HA_TOKEN`) configured in `.env`.
 
-The logic cascades through all three paths in order; if every path fails, the system assumes Music Assistant is already in a good state and boot continues normally.
+The logic cascades through all three paths in order; if every path fails, the system assumes Music Assistant is already in a good state and boot continues normally. Every restart log line is prefixed with its path ("Path 2 of 3 (Docker via /var/run/docker.sock)", and so on), so a user's log shows which path was tried and which one worked or failed.
 
 ### 3.15 Home Assistant Ingress: Dynamic Port Assignment
 
@@ -296,3 +299,26 @@ Failure responses:
 **The Fix.** The timezone is stored as an IANA name (e.g. `America/Los_Angeles`) in the speaker's clock display settings, and is written the same way the original Bose app did it: `POST /clockDisplay` with `clockConfig timezoneInfo`. On every app startup — after Pre-Flight and any speaker reboots have finished, so the write never lands inside the ordered factory-reset setup sequence — `auditAllSpeakerClocks()` ([routes/preflight.js](../../routes/preflight.js)) compares each speaker's `timezoneInfo` against the container's `TZ` and corrects any mismatch. The speaker's own 12h/24h format, clock on/off, and brightness are left untouched. If `TZ` isn't set (UTC fallback), speakers are left alone, so a timezone configured by the Bose app is never overwritten. The setting persists across speaker reboots.
 
 **Hardware limitation — time after a power cut.** After losing power, the speaker's clock resets and the display stays blank until an NTP time server answers. The firmware's server list starts with Bose's own time servers (`0.bose.pool.ntp.org`, `1.bose.pool.ntp.org`), which are unreliable since the cloud shutdown, so sync can take anywhere from a few minutes to much longer. The time itself can't be set through the network API. Optional workaround: a DNS override on the router pointing `0.bose.pool.ntp.org` and `1.bose.pool.ntp.org` at a working time server (or the router itself).
+
+### 3.18 Music Assistant Player Settings: Enforced at Boot
+
+**The Problem.** Music Assistant's per-speaker settings decide how it streams to a speaker, how it controls volume and power, and what it does on its own. Several of its defaults suit ordinary players but break SoundTouch hardware, and a Music Assistant upgrade can change a default or migrate a setting without the user touching anything. MASS 2.11, for example, replaced Flow Mode with a "Playback method" setting and left these speakers on "player_queue", and it switched Autoplay on by default.
+
+**The Fix.** At every boot, and whenever Enforce Player Configs is run from the Tools page, `auditSpeakerConfig()` (`routes/mass_utils.js`) reads each speaker's Music Assistant settings and rewrites only the ones that have drifted, logging each change as "UI drift detected". A speaker Music Assistant hasn't finished loading is retried, then picked up on the next boot.
+
+| Setting (as named in Music Assistant) | Enforced value | Why |
+|---|---|---|
+| Preferred Output Protocol | DLNA or AirPlay kept as chosen; anything else (Auto-select, Sendspin) → DLNA | Both protocols are supported (§3.12); the system needs to know which one is streaming |
+| The chosen protocol | Enabled | |
+| Sendspin protocol | Disabled | SoundTouch speakers can't play it |
+| Playback method (DLNA) | Continuous stream | DLNA Next Track doesn't work on this hardware, so the whole queue is sent as one stream (§3.12) |
+| Replace Pause with Stop (DLNA) | Off | A real DLNA pause keeps the session alive, which Smart Resume relies on (§3.10). AirPlay's pause behavior is handled separately (§3.8) |
+| Volume control, Mute control | DLNA, unless set to Native | DLNA gives the true 0–100 hardware level that volume sync is built on, even when audio streams over AirPlay: with AirPlay's own volume route, switching presets reset the speaker to 0 or dropped it to about 25% (issue #91). Native exists only when Music Assistant's own Bose SoundTouch provider runs the speaker, and its AirPlay start-volume protection depends on it, so Native is left alone |
+| Power control | None | This app owns power; Music Assistant must not switch speakers on or off |
+| Automatically play (resume on power on) | Off | A speaker must not start playing just because it was switched on |
+| Pre-announce TTS announcements | Off | |
+| Play media overrides active group | On | A play command for a speaker plays on that speaker; grouping is done in hardware (§3.5), never in Music Assistant |
+| Minimum / Maximum volume | 0 / 100 | Music Assistant rescales volume between these rather than clamping it, which would distort the real hardware values; the per-speaker limits in this app's Speaker Admin page handle limits instead |
+| Queue Autoplay | Off, at boot and again with every play command | Music Assistant 2.11 turns it on by default; it adds similar tracks after the queue ends. Speakers play only what the user chose |
+
+Settings not listed here (for example DLNA playback quality, ICY metadata, and AirPlay's own options) are left at Music Assistant's defaults.

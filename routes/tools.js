@@ -178,7 +178,7 @@ router.get('/watchdog-log/:ip', (req, res) => {
     const settings = getSettings();
     const watched = Array.isArray(settings.presetWatchdogSpeakers) ? settings.presetWatchdogSpeakers : [];
     if (!watched.includes(ip)) {
-        return res.status(404).type('text/plain').send(`${ip} is not on the Preset Watchdog list.`);
+        return res.status(404).type('text/plain').send(`${ip} is not on the Speaker Watchdog list.`);
     }
 
     const logPath = path.join(process.cwd(), 'config', 'logs', `watchdog_${ip.replace(/\./g, '_')}.json`);
@@ -496,7 +496,7 @@ router.delete('/admin/speakers/:ip', (req, res) => {
         }
         if (Array.isArray(settings.presetWatchdogSpeakers) && settings.presetWatchdogSpeakers.includes(ip)) {
             settings.presetWatchdogSpeakers = settings.presetWatchdogSpeakers.filter(wip => wip !== ip);
-            console.log(`[Tools] 🗑️ Removed ${ip} from preset watchdog list`);
+            console.log(`[Tools] 🗑️ Removed ${ip} from Speaker Watchdog list`);
             settingsChanged = true;
         }
         if (shouldBlacklist) {

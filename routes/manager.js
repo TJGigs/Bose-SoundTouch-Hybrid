@@ -673,7 +673,7 @@ router.get('/manager/players', async(req, res) => {
                     name: p.display_name || p.name,
                     available: p.available,
                     // Extracts pure IP address (removes http:// and ports) using shared utility
-                    ip: utils.parseIp((p.device_info && p.device_info.ip_address) || p.ip_address || (p.attributes ? p.attributes.ip_address : null))
+                    ip: utils.getPlayerIp(p)
                 })));
     } catch (e) {
         res.status(500).json({

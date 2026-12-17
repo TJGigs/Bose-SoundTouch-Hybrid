@@ -23,6 +23,9 @@ Thumbs.db
 # --- Editor/tool local history (VS Code Local History extension, etc.) ---
 .history/
 
+# --- Claude Code project settings (local folder paths, permissions) ---
+.claude/
+
 # --- Push staging clone (GitHub Desktop-tracked, refreshed by wiping everything
 # except .git and copying fresh from this dev folder before each push) — must
 # never be treated as regular source content or get its .git nested into

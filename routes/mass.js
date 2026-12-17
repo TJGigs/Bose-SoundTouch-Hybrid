@@ -4,6 +4,7 @@
 const axios = require('axios');
 const http = require('http'); 
 const { URL } = require('url');
+const { getPlayerIp, getPlayerMac } = require('./utils');
 const MASS_IP = process.env.MASS_IP;
 const MASS_PORT = process.env.MASS_PORT;
 const MASS_USERNAME = process.env.MASS_USERNAME; 
@@ -48,9 +49,18 @@ function getLastPlayTs(ip) {return LAST_PLAY_TS[ip] || null;}
 // Tracks speakers that recently had timeout error so device_state knows to ignore "Idle" status.
 const RECOVERY_MODE = new Set();
 let isMassHealthy = true; 
+// Why the health banner is up: { text, autoReload }. text is shown on the banner's
+// "Reason:" line; autoReload says whether reloading the DLNA & AirPlay providers can
+// fix it (connection problems only), which gates the Auto-Reload preference.
+let massHealthReason = null;
 function isRecovering(ip) {return RECOVERY_MODE.has(ip);}
 function getHealth() {return isMassHealthy;}
-function resetHealth() {isMassHealthy = true;}
+function getHealthReason() {return massHealthReason;}
+function resetHealth() {isMassHealthy = true; massHealthReason = null;}
+function markMassUnhealthy(text, autoReload) {
+    isMassHealthy = false;
+    massHealthReason = { text, autoReload };
+}
 
 // =======================================================================
 // SECTION 3: PUBLIC API (PLAYBACK & CONTROL)
@@ -163,8 +173,9 @@ async function playMedia(target, item) {
 
     const success = await sendWithRetry(player.targetId, player.targetIp, "player_queues/play_media", args, { kickstart: false, forceSuccess: true });
     
-    // (Ensure you keep your applySettings function if you had one, otherwise remove this line)
-    if (success && item.settings && typeof applySettings === 'function') applySettings(player.targetId, item.settings);
+    // Runs for every successful play, also for items without a settings object, so repeat
+    // ("off" when missing) and autoplay off are always applied.
+    if (success) applySettings(player.targetId, item.settings || {});
 
     // Preset's own default Start Volume (discussion #174). Lives here rather than only
     // in executeSmartPreset() so every playMedia() caller gets it — the physical preset
@@ -193,13 +204,16 @@ async function cmdStop(target) {
 // Repeat is ALWAYS sent, "off" included: unlike shuffle, MASS's player_queues/clear does not reset
 // repeat_mode, so skipping "off" let a repeat left over from an earlier session carry into presets
 // that explicitly say off. Missing value (legacy library entries) is treated as "off".
+// Autoplay is ALWAYS sent off for the same reason: MASS 2.11 turns it on for every queue
+// by default, which would keep a finished album/playlist going with tracks nobody asked for.
 async function applySettings(playerId, settings) {
     const token = await getToken();
     const headers = { 'Authorization': `Bearer ${token}` };
     const repeatMode = settings.repeat || 'off';
     setTimeout(() => {
         client.post(`${BASE_URL}`, { command: "player_queues/repeat", args: { queue_id: playerId, repeat_mode: repeatMode }, message_id: Date.now() }, { headers }).catch(()=>{});
-    }, 2000); 
+        client.post(`${BASE_URL}`, { command: "player_queues/autoplay", args: { queue_id: playerId, autoplay_enabled: false }, message_id: Date.now() }, { headers }).catch(()=>{});
+    }, 2000);
 }
 
 async function clearQueue(target) {
@@ -240,7 +254,7 @@ async function resolvePlayer(target, maxRetries = 8) {
                 
                 // Finds the player by ID, IP, or Partial IP.
                 const match = players.find(p => {
-                    const pIp = p.device_info?.ip_address || "";
+                    const pIp = getPlayerIp(p) || "";
                     if (p.player_id === target) return true;
                     if (pIp === target) return true;
                     if (pIp.includes(target)) return true;
@@ -257,9 +271,9 @@ async function resolvePlayer(target, maxRetries = 8) {
                             continue; // Skip cache save and try again!
                         } else {
                             console.error(`[MASS] 🚨 MA permanently lost DLNA connection to ${target}. Marking MA Unhealthy!`);
-                            isMassHealthy = false; // Trigger the red UI banner!
+                            markMassUnhealthy(`Speaker ${target} is unavailable in Music Assistant (DLNA/AirPlay connection lost).`, true); // Trigger the red UI banner!
 							// 🌟 NEW: Extract the real IP from the MA device info
-							const pingIp = match.device_info?.ip_address || target;
+							const pingIp = getPlayerIp(match) || target;
 							playHealthWarning(pingIp);
                             break; // Abort
                         }
@@ -267,12 +281,7 @@ async function resolvePlayer(target, maxRetries = 8) {
 
                     playerId = match.player_id;
                     playerName = match.display_name || match.name || "Unknown Speaker";
-                    let rawIp = match.device_info?.ip_address || target;
-                    
-                    // Normalizes IP if it comes formatted as a URL.
-                    if (rawIp.includes("http")) {
-                        try { playerIp = new URL(rawIp).hostname; } catch(e) { playerIp = target; }
-                    } else { playerIp = rawIp; }
+                    playerIp = getPlayerIp(match) || target;
                     
                     // Updates the cache for future lookups.
                     PLAYER_ID_CACHE[playerIp] = playerId;
@@ -285,12 +294,11 @@ async function resolvePlayer(target, maxRetries = 8) {
                         console.log(`[MASS] ⏳ Speaker ${target} not visible to MASS yet. Waiting for UPnP discovery (Attempt ${attempt}/${maxRetries})...`);
                         await new Promise(r => setTimeout(r, 2000)); // Wait 2 seconds and check again
 					} else {
-                        console.error(`\n[MASS] 🚨 CRITICAL: MASS completely dropped ${target} from its registry!`);
-                        console.error(`[MASS] 🚨 Cause: The DLNA socket died. Marking MASS Unhealthy and triggering UI Banner.\n`);
-                        isMassHealthy = false; // Trigger the red UI banner!
-						// 🌟 Extract the real IP from the MA device info
-						const pingIp = match.device_info?.ip_address || target;
-						playHealthWarning(pingIp);
+                        console.error(`\n[MASS] 🚨 CRITICAL: MASS has no player for ${target} after ${maxRetries} attempts!`);
+                        console.error(`[MASS] 🚨 No MASS player reports this IP (players/all, device_info.identifiers.ip_address). Marking MASS Unhealthy and triggering UI Banner.\n`);
+                        markMassUnhealthy(`Music Assistant has no player for speaker ${target} (DLNA/AirPlay discovery).`, true); // Trigger the red UI banner!
+						// No match object exists in this branch: the target is the speaker IP itself.
+						playHealthWarning(target);
 						
                     }
                 }
@@ -404,7 +412,7 @@ async function resolveTargetPlayer(target) {
                         const cleanMasterMac = masterMac.replace(/[:\-]/g, '').toUpperCase();
                         
                         const masterPlayer = allPlayers.find(p => {
-                            const pMac = p.device_info?.mac_address || "";
+                            const pMac = getPlayerMac(p) || "";
                             if (pMac.replace(/[:\-]/g, '').toUpperCase() === cleanMasterMac) return true;
                             if (p.player_id.toUpperCase().includes(cleanMasterMac)) return true;
                             return false;
@@ -413,8 +421,8 @@ async function resolveTargetPlayer(target) {
                         if (masterPlayer) {
                             targetId = masterPlayer.player_id;
                             targetName = masterPlayer.display_name || masterPlayer.name;
-                            let rawIp = masterPlayer.device_info?.ip_address || "";
-                            if (rawIp.includes("http")) { try { targetIp = new URL(rawIp).hostname; } catch(e) {} } else if (rawIp) { targetIp = rawIp; }
+                            const masterIp = getPlayerIp(masterPlayer);
+                            if (masterIp) targetIp = masterIp;
                             console.log(`[MASS] Redirection (via MAC): Slave detected. Redirecting to Master -> ${targetName}`);
                         }
                     }
@@ -434,6 +442,43 @@ async function resolveTargetPlayer(target) {
 let _cachedToken = null;
 let _tokenExpiry  = 0;
 
+// Every username/password login creates a new MASS session (Settings → Profile → sessions),
+// which MASS keeps for 30 days. Logins are named MASS_SESSION_NAME so they can be told apart
+// from other clients, and after each login purgeOldMassSessions() revokes this app's sessions
+// that have not been used for MASS_SESSION_IDLE_MS. The idle window (not "revoke all but the
+// newest") keeps a second instance on the same MASS user — a test install next to the live one,
+// or Docker and the HA add-on side by side during a move — from revoking each other's live
+// session. MASS updates last_used_at at most once an hour, so the window must stay well above that.
+const MASS_SESSION_NAME = 'SoundTouch Hybrid';
+const MASS_SESSION_IDLE_MS = 48 * 60 * 60 * 1000;
+
+async function purgeOldMassSessions(token) {
+    try {
+        const headers = { Authorization: `Bearer ${token}` };
+        const res = await axios.post(BASE_URL, { command: 'auth/tokens', message_id: Date.now() }, { headers, timeout: 8000 });
+        const tokens = Array.isArray(res.data) ? res.data : (res.data?.result || []);
+        const cutoff = Date.now() - MASS_SESSION_IDLE_MS;
+        const stale = tokens.filter(t => {
+            if (t.name !== MASS_SESSION_NAME || t.is_long_lived) return false;
+            const lastSeen = Date.parse(t.last_used_at || t.created_at);
+            return Number.isFinite(lastSeen) && lastSeen < cutoff;
+        });
+        if (stale.length === 0) return;
+        let revoked = 0;
+        for (const t of stale) {
+            try {
+                await axios.post(BASE_URL, { command: 'auth/token/revoke', args: { token_id: t.token_id }, message_id: Date.now() }, { headers, timeout: 8000 });
+                revoked++;
+            } catch (e) {
+                console.error(`[MASS] ⚠️ Could not revoke old MASS session ${t.token_id}: ${e.response?.data || e.message}`);
+            }
+        }
+        console.log(`[MASS] 🧹 Revoked ${revoked} of ${stale.length} old "${MASS_SESSION_NAME}" MASS session(s) unused for 48h+.`);
+    } catch (e) {
+        console.error(`[MASS] ⚠️ Could not list MASS sessions for cleanup: ${e.response?.data || e.message}`);
+    }
+}
+
 // Username/password is tried first: it always resolves to whichever user
 // currently exists on the MASS instance. A static MASS_TOKEN is permanently
 // bound to the user_id it was issued for, so it silently breaks forever if
@@ -452,7 +497,8 @@ async function getToken(forceRefresh = false) {
     if (MASS_USERNAME && MASS_PASSWORD) {
         try {
             const res = await axios.post(`http://${MASS_IP}:${MASS_PORT}/auth/login`, {
-                credentials: { username: MASS_USERNAME, password: MASS_PASSWORD }
+                credentials: { username: MASS_USERNAME, password: MASS_PASSWORD },
+                device_name: MASS_SESSION_NAME
             }, { timeout: 8000 });
 
             _cachedToken = res.data.token || res.data.access_token || res.data.sid || null;
@@ -460,6 +506,7 @@ async function getToken(forceRefresh = false) {
 
             if (_cachedToken) {
                 console.log(`[MASS] ✓ Auth token ${forceRefresh ? 're-acquired' : 'acquired'} via username/password — cached for 24h.`);
+                purgeOldMassSessions(_cachedToken); // background; never delays or blocks auth
                 return _cachedToken;
             }
             console.error(`[MASS] ❌ Auth request succeeded but response contained no token. Check MASS API format.`);
@@ -548,6 +595,7 @@ async function sendWithRetry(playerId, playerIp, command, args, options = {}) {
             await client.post(`${BASE_URL}`, { command, args, message_id: Date.now() }, { headers });
 
             isMassHealthy = true; // ✅ SOCKET IS HEALTHY
+            massHealthReason = null;
             return true;
 
         } catch (e) {
@@ -582,13 +630,62 @@ async function sendWithRetry(playerId, playerIp, command, args, options = {}) {
                 continue; // retry with fresh token, attempt counter unchanged
             }
 
+            // --- MASS 2.11+ TYPED ERRORS ---
+            // MASS 2.11 answers with a specific HTTP status and error_code (music_assistant_models
+            // errors.py) instead of the generic 500 that 2.10 used for everything. Each case gets
+            // a plain reason in the log and on the banner; only DLNA/AirPlay connection problems
+            // are marked as fixable by reloading those providers (the Auto-Reload preference).
+            const maErr = (e.response && typeof e.response.data === 'object') ? e.response.data : null;
+            const maCode = maErr?.error_code;
+            const maDetails = maErr?.details || errorText;
+            const maSentence = /[.!?]$/.test(maDetails.trim()) ? maDetails.trim() : `${maDetails.trim()}.`;
+            if (lastStatus === 404 && maCode === 10) { // PlayerUnavailableError
+                const reason = `Speaker unavailable in Music Assistant (DLNA/AirPlay connection lost): ${maDetails}`;
+                console.error(`[MASS] 🚨 ${reason}`);
+                console.error(`[MASS] 🚨 Marking MASS Unhealthy and triggering UI Banner (Reload MA DLNA & AirPlay Providers can fix this).\n`);
+                markMassUnhealthy(reason, true);
+                playHealthWarning(playerIp);
+                return false;
+            }
+            if (lastStatus === 404) { // MediaNotFoundError: missing item, or nothing in it could play
+                const reason = `Nothing playable: ${maSentence} The item may be empty or no longer exist, or the streaming service refused every track (Music Assistant's own log has the per-track errors).`;
+                console.error(`[MASS] 🚫 ${reason}`);
+                console.error(`[MASS] 🚫 Reloading DLNA/AirPlay cannot fix this. Triggering UI Banner.\n`);
+                markMassUnhealthy(reason, false);
+                playHealthWarning(playerIp);
+                return false;
+            }
+            if (lastStatus === 429) { // RateLimited
+                console.error(`[MASS] ⏳ The streaming service is rate-limiting Music Assistant: ${maSentence} Try again later.\n`);
+                return false;
+            }
+            if (lastStatus === 502) { // AudioError / RetriesExhausted
+                const reason = `Stream failed while playing: ${maSentence} The streaming service or the stream itself failed.`;
+                console.error(`[MASS] 🚫 ${reason}`);
+                console.error(`[MASS] 🚫 Reloading DLNA/AirPlay cannot fix this. Triggering UI Banner.\n`);
+                markMassUnhealthy(reason, false);
+                playHealthWarning(playerIp);
+                return false;
+            }
+            if (lastStatus === 503) { // ProviderUnavailableError / ResourceTemporarilyUnavailable
+                const playerSide = /dlna|airplay/i.test(maDetails);
+                const reason = playerSide
+                    ? `Music Assistant's DLNA/AirPlay provider is unavailable: ${maDetails}`
+                    : `A music source is unavailable in Music Assistant — check it under Settings → Providers: ${maDetails}`;
+                console.error(`[MASS] 🚨 ${reason}`);
+                console.error(`[MASS] 🚨 Marking MASS Unhealthy and triggering UI Banner${playerSide ? ' (Reload MA DLNA & AirPlay Providers can fix this)' : ' (reloading DLNA/AirPlay cannot fix this)'}.\n`);
+                markMassUnhealthy(reason, playerSide);
+                playHealthWarning(playerIp);
+                return false;
+            }
+
 			// If MA throws a 500 error, cannot tell if it's an Empty Playlist or a Dead Socket.
             // Gracefully abort and trigger the UI banner
             if (lastStatus === 500 && (errorText.toLowerCase().includes('playable') || errorText.toLowerCase().includes('found') || errorText.toLowerCase().includes('empty') || errorText.toLowerCase().includes('internal server error') || errorText.toLowerCase().includes('available'))) {
                 console.error(`\n[MASS] 🚫 ACTION ABORTED: MA returned HTTP 500.`);
                 console.error(`[MASS] 🚫 Cause: Invalid Media (Empty/Dead Stream) OR a Dropped DLNA Socket.`);
                 console.error(`[MASS] 🚨 Marking MASS Unhealthy and triggering UI Banner.\n`);
-                isMassHealthy = false; // ✅ THIS TRIGGERS THE UI BANNER!
+                markMassUnhealthy(`Music Assistant returned HTTP 500: ${maDetails}`, true); // ✅ THIS TRIGGERS THE UI BANNER!
 				playHealthWarning(playerIp);
                 return false;
             }
@@ -633,6 +730,16 @@ async function sendWithRetry(playerId, playerIp, command, args, options = {}) {
                     }
                 }
                 attempt++;
+            } else if (lastStatus === 409 && e.response?.data?.data?.player_name) {
+                // MASS 2.11+: the music source's account is already streaming on another
+                // player. Spotify's official engine (Soloist) plays one thing per account at
+                // a time; MASS refuses instead of waiting. Expected behaviour, not a fault.
+                const d = e.response.data.data;
+                const domain = (d.provider_instance || '').split('--')[0];
+                const source = domain ? domain.charAt(0).toUpperCase() + domain.slice(1) : 'This music source';
+                console.error(`   🎧 ${source} is already playing on ${d.player_name}: one ${source} account plays one stream at a time in Music Assistant 2.11+.`);
+                console.error(`   🎧 To play it here: stop ${d.player_name}, or add another ${source} account as its own source in Music Assistant. To play the same stream on several speakers, use SoundTouch Hybrid's Power On & Join / Sync to Master.${domain === 'spotify' ? ' Spotify setup guide: public/docs/spotify/SPOTIFY_SETUP.md in the SoundTouch Hybrid GitHub repository.' : ''}`);
+                return false;
             } else {
                 console.error(`   ❌ Fatal Error: ${e.message}`);
                 return false;
@@ -644,7 +751,7 @@ async function sendWithRetry(playerId, playerIp, command, args, options = {}) {
     // bypasses failed. The command is genuinely dead and unrecoverable.
     if (lastStatus === 500) {
         console.error(`\n🚨 MASS DLNA SOCKET DEATH DETECTED! Unrecoverable 500 Error on ${command}`);
-        isMassHealthy = false; 
+        markMassUnhealthy(`Music Assistant kept failing on ${command} (HTTP 500 after all retries): the DLNA/AirPlay connection may have dropped, or Music Assistant has locked up.`, true);
 		playHealthWarning(playerIp);
     }
     return false;
@@ -686,6 +793,20 @@ async function sendAdminCommand(command, args = {}) {
         }
         throw e;
     }
+}
+
+// MASS's own log and diagnostics report, for the Tools → Logs download buttons.
+// Both MASS commands require the system.manage scope: the MASS user BSTH signs in as
+// (MASS_USERNAME, or the user MASS_TOKEN was created by) must be a MASS admin.
+// A non-admin account gets HTTP 403, which the route turns into a readable message.
+async function getMassLog() {
+    const data = await sendAdminCommand('logging/get');
+    return typeof data === 'string' ? data : (data?.result ?? '');
+}
+
+async function getMassDiagnostics() {
+    const data = await sendAdminCommand('diagnostics/get', { include_log_tail: true });
+    return (data && typeof data === 'object' && 'result' in data) ? data.result : data;
 }
 
 // =======================================================================
@@ -813,9 +934,12 @@ module.exports = {
     getLastPlayTs,
     isRecovering,
     getHealth,
+    getHealthReason,
     resetHealth,
     playHealthWarning,
     forceRescan,
     syncVolumeToMass,
-    setVolume
+    setVolume,
+    getMassLog,
+    getMassDiagnostics
 };

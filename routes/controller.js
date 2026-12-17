@@ -568,6 +568,7 @@ router.post('/zone_volume', async(req, res) => {
 // telling the UI. If auto-recover is on, aggressively fix it and fake a healthy response.
 // =================================================================================
 let isAutoRecovering = false; // 🔒  RACE-CONDITION LOCK
+let lastSkippedReason = null;   // logs "Auto-Reload skipped" once per error, not on every 5s poll
 
 router.get('/health', async (req, res) => {
     let isHealthy = mass.getHealth();
@@ -580,7 +581,16 @@ router.get('/health', async (req, res) => {
             const settingsPath = path.join(process.cwd(), 'config', 'settings.json');
             const settings = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, 'utf8')) : {};
 
-            if (settings.autoRestartMass) {
+            // Only DLNA/AirPlay connection problems are auto-reloaded: reloading those
+            // providers cannot fix "nothing playable", a failed stream, or a music source
+            // (e.g. Spotify) being unavailable — those always show the banner instead.
+            const reason = mass.getHealthReason();
+            const reloadCanFix = !reason || reason.autoReload !== false;
+            if (settings.autoRestartMass && !reloadCanFix && lastSkippedReason !== reason) {
+                lastSkippedReason = reason;
+                console.log(`[Auto-Recovery] ℹ️ Auto-Reload skipped — reloading DLNA & AirPlay cannot fix this: ${reason.text}`);
+            }
+            if (settings.autoRestartMass && reloadCanFix) {
                 isAutoRecovering = true; // 🔒 Lock so other tabs don't fire this!
                 console.log(`\n[Auto-Recovery] 🚨 Intercepted Health Check: MASS is down. Auto-reloading DLNA & AirPlay...`);
                 
@@ -601,7 +611,8 @@ router.get('/health', async (req, res) => {
         isHealthy = true; // tell this to duplicate tabs so they don't pop up the red modal
     }
 
-    res.json({ healthy: isHealthy });
+    const reasonNow = isHealthy ? null : mass.getHealthReason();
+    res.json({ healthy: isHealthy, reason: reasonNow ? reasonNow.text : null });
 });
 
 router.post('/health/reset', (req, res) => { mass.resetHealth(); res.json({ success: true }); });

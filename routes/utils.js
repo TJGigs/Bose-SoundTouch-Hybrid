@@ -114,15 +114,25 @@ function getResolvedMassIp() {
     return _resolvedMassIp || process.env.MASS_IP;
 }
 
+// --- MASS PLAYER IDENTIFIERS ---
+// MASS 2.11+ reports a player's network identity only under
+// device_info.identifiers (ip_address, mac_address, uuid, airplay_id).
+// These two helpers are the one place that reads them.
+function getPlayerIp(player) {
+    return parseIp(player?.device_info?.identifiers?.ip_address);
+}
+function getPlayerMac(player) {
+    return player?.device_info?.identifiers?.mac_address || null;
+}
+
 // --- SHARED MASS PLAYER MATCHER ---
-// Finds the MASS player object whose device_info.ip_address matches a given
-// speaker IP. This is the one thing mass.js's resolvePlayer and
-// mass_utils.js's config audit were each separately (and differently)
-// implementing — centralized here so there's exactly one place that knows
-// how to turn a speaker IP into a MASS player match.
+// Finds the MASS player object whose IP matches a given speaker IP. This is
+// the one thing mass.js's resolvePlayer and mass_utils.js's config audit were
+// each separately (and differently) implementing — centralized here so there's
+// exactly one place that knows how to turn a speaker IP into a MASS player match.
 function findPlayerForIp(players, ip) {
     if (!Array.isArray(players) || !ip) return null;
-    return players.find(p => parseIp(p.device_info?.ip_address) === ip) || null;
+    return players.find(p => getPlayerIp(p) === ip) || null;
 }
 // --- SHARED PRESET LOOKUP ---
 function getPresetAssignment(ip, slotId) {
@@ -435,7 +445,7 @@ function startScheduler() {
             if (Date.now() - lastObserveRunMs >= 5 * 60000) {
                 lastObserveRunMs = Date.now();
                 if (global.DEBUG_MODE) {
-                    console.log(`\n[Scheduler] 🔍 Preset Watchdog: querying ${watchdogSpeakers.length} speaker(s)...`);
+                    console.log(`\n[Scheduler] 🔍 Speaker Watchdog: querying ${watchdogSpeakers.length} speaker(s)...`);
                 }
                 for (const ip of watchdogSpeakers) {
                     await queryPresetsForSpeaker(ip);
@@ -896,6 +906,8 @@ module.exports = {
     buildImageUrl,
     getPresetAssignment,
     parseIp,
+    getPlayerIp,
+    getPlayerMac,
     findPlayerForIp,
     scrubText,
 	startScheduler,

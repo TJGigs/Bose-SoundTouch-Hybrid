@@ -8,7 +8,7 @@ Self-hosted replacement for Bose's discontinued SoundTouch Cloud service. Restor
 
 ***You must verify your SoundTouch speakers and streaming providers are fully working inside of Music Assistant before installing SoundTouch Hybrid.***
 
-Install Music Assistant (MASS): ***version 2.10.15 or later is required***
+Install Music Assistant (MASS): ***version 2.11.0 or later is required***
 
 1. **For installation instructions and troubleshooting, use Music Assistant Help** — setup, providers, speaker testing, playback issues, etc.
    * See [MASS GitHub](https://github.com/music-assistant/server) and [MASS Website](https://www.music-assistant.io/installation)
@@ -26,6 +26,7 @@ Install Music Assistant (MASS): ***version 2.10.15 or later is required***
    * **AirPlay** is supported. It does provide continuous live track-title updates on the speaker's LED display, whereas Music Assistant's DLNA stream currently only updates the speaker's LED display for the first track of a multi-track stream.
 
 4. **Add/Configure Music Sources:** Add your streaming providers (Spotify, TuneIn, local NAS, etc). Uncheck any options to sync/import/cache the source into the local Music Assistant database. This ensures your providers are live rather than copied to a local cache.
+   * **Spotify:** The Music Assistant 2.11 Spotify provider now uses "Spotify Soloist", which needs a free Soloist API key from Spotify. This means if you want to play multiple different Spotify source streams at the same time on different speakers (any speaker defined to MASS) then you need more than 1 Spotify account defined to MASS. They can be individual accounts or Family plan member accounts. This is a Music Assistant requirement for any speaker, not a SoundTouch Hybrid one. Step-by-step setup with screenshots: [Spotify Setup](https://github.com/TJGigs/Bose-SoundTouch-Hybrid/blob/main/public/docs/spotify/SPOTIFY_SETUP.md).
 
 5. **Configure Players (Speakers):** For each SoundTouch speaker Music Assistant discovers, set its **"Preferred Output Protocol"** to **DLNA** (recommended) or AirPlay. Change it from the **Auto-Select** default.
    * SoundTouch Hybrid enforces Preferred Output Protocol-specific required settings on startup and can also be triggered manually on the Tools page.
